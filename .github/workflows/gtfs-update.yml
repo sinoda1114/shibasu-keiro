@@ -23,6 +23,9 @@ concurrency:
   group: gtfs-update
   cancel-in-progress: false  # 実行中のインポートを強制キャンセルしない
 
+permissions:
+  contents: read
+
 jobs:
   update:
     name: Check and import GTFS
