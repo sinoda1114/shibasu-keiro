@@ -7,3 +7,6 @@ overrides:
   # esbuild ~0.18.20 を要求し、GHSA-67mh-4wv8-2f99（<=0.24.2）に該当するため引き上げる。
   # drizzle-kit が @esbuild-kit を外したら削除する。
   '@esbuild-kit/core-utils>esbuild': 0.25.12
+  # vite 7.3.7 以下の critical（GHSA-p4f5-76q4-ffq7）対応。vitest / @vitejs/plugin-react 経由の推移的依存。
+  # 両者は vite を "^6 || ^7 || ^8" のような範囲で要求し "vite@7" セレクタに一致しないので、名前だけで指定する。
+  vite: "^7.3.8"
