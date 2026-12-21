@@ -1,6 +1,6 @@
 # GTFS 自動更新ワークフロー
 #
-# スケジュール: 毎週月曜 02:00 JST（= 日曜 17:00 UTC）
+# スケジュール: 毎日 02:00 JST（= 前日 17:00 UTC）。改正日当日に切り替えるため毎日見る
 # 手動実行:     GitHub Actions UI から "Run workflow" で起動可能
 # 動作:
 #   1. ETag/Last-Modified で更新チェック（変更なしならスキップ）
@@ -9,14 +9,14 @@
 # 必要シークレット（Settings > Secrets and variables > Actions）:
 #   TURSO_DATABASE_URL  : libsql://xxxxx.turso.io
 #   TURSO_AUTH_TOKEN    : eyJhbGci...
-#   NAGOYA_GTFS_URL     : 名古屋市GTFS-JP ZIPのURL
+#   NAGOYA_GTFS_URL     : 名古屋市GTFS-JP の BODIK URL（データセット or 任意のリソース。最新 ZIP を自動で選ぶ）
 #   YOKOHAMA_GTFS_URL   : 横浜市GTFS-JP ZIPのURL（オプション、未設定時はスキップ）
 
 name: GTFS Auto Update
 
 on:
   schedule:
-    - cron: "0 17 * * 0"  # 毎週日曜 17:00 UTC = 月曜 02:00 JST
+    - cron: "0 17 * * *"  # 毎日 17:00 UTC = 翌日 02:00 JST
   workflow_dispatch:        # 手動実行
 
 concurrency:
