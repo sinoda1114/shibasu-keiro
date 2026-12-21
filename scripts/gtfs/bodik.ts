@@ -44,6 +44,6 @@ export async function resolveBodikLatestZip(url: string): Promise<BodikZip> {
     throw new Error(`BODIK: データセット ${datasetId} に ZIP のリソースが見つかりません`)
   }
 
-  const latest = zips.reduce((a, b) => (b.created > a.created ? b : a))
+  const latest = zips.reduce((a, b) => (Date.parse(b.created) > Date.parse(a.created) ? b : a))
   return { url: latest.url, name: latest.name ?? latest.url }
 }
