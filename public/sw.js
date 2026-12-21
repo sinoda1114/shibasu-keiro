@@ -1,4 +1,4 @@
-const CACHE_NAME = 'shibasu-keiro-v2'
+const CACHE_NAME = 'shibasu-keiro-v3'
 const STATIC_ASSETS = [
   '/',
   '/favorites',
@@ -39,10 +39,18 @@ self.addEventListener('fetch', (event) => {
     )
     return
   }
-  // アプリシェル（HTML）はキャッシュ優先
+  // HTML もネットワーク優先にし、取れたら控えを更新する。キャッシュ優先にすると、
+  // デプロイ後も古い HTML が消えたチャンクを参照し続けて画面が崩れる
+  if (event.request.method !== 'GET') return
   event.respondWith(
-    caches.match(event.request).then((cached) =>
-      cached ?? fetch(event.request)
-    )
+    fetch(event.request)
+      .then((response) => {
+        if (response.ok && event.request.mode === 'navigate') {
+          const copy = response.clone()
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy))
+        }
+        return response
+      })
+      .catch(() => caches.match(event.request).then((cached) => cached ?? Response.error()))
   )
 })
