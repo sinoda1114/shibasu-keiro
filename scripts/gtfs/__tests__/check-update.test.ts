@@ -223,6 +223,36 @@ describe('checkUpdate', () => {
     })
   })
 
+  describe('BODIK URL', () => {
+    it('データセット内の最新 ZIP に HEAD し、その URL を resolvedUrl で返すこと', async () => {
+      setupDbChain([{ sourceHash: 'etag:"old-zip"' }])
+      const newZip = 'https://data.bodik.jp/dataset/ds1/resource/new/download/20270327_bus-gtfs-jp.zip'
+
+      const mockFetch = vi.mocked(fetch)
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          success: true,
+          result: { resources: [{ name: '2027年3月27日改正', format: 'ZIP', created: '2027-03-10T00:00:00', url: newZip }] },
+        }),
+      } as unknown as Response)
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        headers: new Headers({ etag: '"new-zip"' }),
+      } as unknown as Response)
+
+      const result = await checkUpdate(
+        'https://data.bodik.jp/dataset/ds1/resource/old/download/20260328_bus-gtfs-jp.zip',
+        'nagoya_city_bus'
+      )
+
+      expect(mockFetch).toHaveBeenLastCalledWith(newZip, { method: 'HEAD' })
+      expect(result.resolvedUrl).toBe(newZip)
+      expect(result.sourceHash).toBe('etag:"new-zip"')
+      expect(result.hasUpdate).toBe(true)
+    })
+  })
+
   describe('ODPT URL', () => {
     it('resolvedUrl が返り値に含まれること', async () => {
       setupDbChain([])

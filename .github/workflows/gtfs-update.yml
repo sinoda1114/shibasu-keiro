@@ -9,7 +9,7 @@
 # 必要シークレット（Settings > Secrets and variables > Actions）:
 #   TURSO_DATABASE_URL  : libsql://xxxxx.turso.io
 #   TURSO_AUTH_TOKEN    : eyJhbGci...
-#   NAGOYA_GTFS_URL     : 名古屋市GTFS-JP ZIPのURL
+#   NAGOYA_GTFS_URL     : 名古屋市GTFS-JP の BODIK URL（データセット or 任意のリソース。最新 ZIP を自動で選ぶ）
 #   YOKOHAMA_GTFS_URL   : 横浜市GTFS-JP ZIPのURL（オプション、未設定時はスキップ）
 
 name: GTFS Auto Update

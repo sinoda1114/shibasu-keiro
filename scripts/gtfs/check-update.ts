@@ -2,6 +2,7 @@ import { and, desc, eq, inArray } from 'drizzle-orm'
 import { getDb } from '../../lib/db/client'
 import { gtfsVersions } from '../../lib/db/schema'
 import { isOdptFilesUrl, resolveOdptUrl } from './utils'
+import { isBodikDatasetUrl, resolveBodikLatestZip } from './bodik'
 
 export interface UpdateCheckResult {
   hasUpdate: boolean
@@ -18,6 +19,9 @@ export interface UpdateCheckResult {
  * ODPT URL の場合は GET + redirect:manual で最新 date を探し、
  * Azure Blob URL に対して HEAD を行う。
  * sourceHash には "date:<date>:etag:<value>" の形式でdateを含める（月次更新を検出するため）。
+ *
+ * BODIK URL の場合はデータセット内の最新 ZIP を探し、その ZIP に HEAD を行う。
+ * 改正ごとに ZIP の URL が変わるので、渡された URL が古いリソースを指していても最新を拾う。
  */
 export async function checkUpdate(url: string, providerId: string): Promise<UpdateCheckResult> {
   let headUrl = url
@@ -33,6 +37,11 @@ export async function checkUpdate(url: string, providerId: string): Promise<Upda
     datePrefix = `date:${resolved.date}:`
     resolvedUrl = resolved.blobUrl
     console.log(`ODPT resolved: date=${resolved.date}`)
+  } else if (isBodikDatasetUrl(url)) {
+    const latest = await resolveBodikLatestZip(url)
+    headUrl = latest.url
+    resolvedUrl = latest.url
+    console.log(`BODIK resolved: ${latest.name}`)
   }
 
   const res = await fetch(headUrl, { method: 'HEAD' })
