@@ -1,36 +1,47 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# shibasu-keiro（市バス経路）
 
-## Getting Started
+名古屋市バス・横浜市営バス・相鉄バスの直通便と時刻表を調べる Web アプリです。
+本番: https://shibasu-keiro.vercel.app
 
-First, run the development server:
+- 画面と API: Next.js（App Router）/ Mantine
+- データ: Turso（libSQL）。GTFS と ODPT から取り込んだ時刻表を、事業者ごとに版で管理する
+- 配信: Vercel。main にマージすると本番へ反映される
+
+## 開発
+
+Node 22 と pnpm を使います。
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
+pnpm install
 pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+`.env.local` に接続先を設定します。
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| 変数 | 用途 |
+|---|---|
+| `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | データベース。手元だけで試すなら `TURSO_DATABASE_URL=file:local.db` でよい |
+| `NAGOYA_GTFS_URL` / `YOKOHAMA_GTFS_URL` | GTFS の取得元（取り込みのときだけ） |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+`file:` のデータベースは、先に `pnpm db:migrate` でテーブルを作ります。
 
-## Learn More
+## 検証
 
-To learn more about Next.js, take a look at the following resources:
+```bash
+pnpm exec tsc --noEmit
+pnpm lint
+pnpm exec vitest run
+pnpm e2e
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## 時刻表データの更新
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+`.github/workflows/gtfs-update.yml` が毎日 02:00（日本時間）に更新を確かめ、変わっていれば取り込みます。
+有効な版の期限か祝日の例外の終わりが近いときも、このワークフローが知らせます。
 
-## Deploy on Vercel
+手元から取り込むコマンドは `pnpm gtfs:import` と `pnpm odpt:import:sotetsu` です。
+`pnpm db:reset` を含め、どれも `.env.local` の接続先に書き込むので、本番を指していないか確かめてから実行してください。
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## 運用ルール
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+開発の進め方は [AGENTS.md](./AGENTS.md) と [notes/](./notes/) を見てください。
