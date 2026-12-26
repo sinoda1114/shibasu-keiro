@@ -12,40 +12,34 @@ import {
 } from '../../lib/db/schema'
 import { batchInsert } from '../gtfs/batch-insert'
 import { generateId } from '../gtfs/utils'
-import { fetchBusstopPoles, fetchBusroutePatterns, fetchBusTimetables, fetchLatestDcDate } from './fetch'
-import type { OdptBusTimetable } from './types'
+import { convertOdpt, feedHash, type OdptFeed } from './convert'
+import { fetchBusstopPoles, fetchBusroutePatterns, fetchBusTimetables } from './fetch'
 
 const PROVIDER_ID = 'sotetsu_bus'
 const DISPLAY_NAME = '相鉄バス'
 const AREA_NAME = '横浜市'
 const SOURCE_URL = 'https://ckan.odpt.org/organization/sotetsu_bus'
 
-// ODPT calendar → DB service_id
-const CALENDAR_MAP: Record<string, string> = {
-  'odpt.Calendar:Weekday': 'weekday',
-  'odpt.Calendar:Saturday': 'saturday',
-  'odpt.Calendar:Holiday': 'holiday',
+function calendarEndDate(): string {
+  return `${new Date().getFullYear() + 2}1231`
 }
 
-function odptTimeToSeconds(hhmm: string): number {
-  const [h, m] = hhmm.split(':').map(Number)
-  return h * 3600 + m * 60
-}
-
-function extractRouteShortName(dcTitle: string | undefined, routeId: string): string {
-  if (dcTitle) {
-    const firstToken = dcTitle.split(' ')[0]
-    if (firstToken) return firstToken
+/** ODPT の全データを読み、取り込める形にする。DB には書き込まない */
+export async function fetchOdptFeed(consumerKey: string): Promise<OdptFeed> {
+  const [poles, patterns] = await Promise.all([fetchBusstopPoles(consumerKey), fetchBusroutePatterns(consumerKey)])
+  console.log(`  ${poles.length} stops, ${patterns.length} patterns fetched. Fetching timetables per pattern...`)
+  const timetables = await fetchBusTimetables(consumerKey, patterns.map((p) => p['owl:sameAs']))
+  const feed = convertOdpt(poles, patterns, timetables)
+  console.log(`  ${timetables.length} timetables fetched (${feed.trips.length} trips, ${feed.stopTimes.length} stop_times)`)
+  for (const [calendar, count] of Object.entries(feed.skippedCalendars)) {
+    console.log(`::warning::相鉄バス: 曜日区分 ${calendar} の ${count} 便は、走る曜日が分からないため取り込んでいません`)
   }
-  // fallback: last segment of odpt:busroute
-  return routeId.split('.').at(-1) ?? routeId
+  if (feed.stops.length === 0 || feed.trips.length === 0) throw new Error('ODPT のバス停か時刻表が空です。今の版を残します。')
+  return feed
 }
 
-export async function checkOdptUpdate(
-  consumerKey: string
-): Promise<{ hasUpdate: boolean; sourceHash: string }> {
-  const dcDate = await fetchLatestDcDate(consumerKey)
-  const newHash = `odpt:sotetsu:${dcDate ?? new Date().toISOString().split('T')[0]}`
+export async function checkOdptUpdate(feed: OdptFeed): Promise<{ hasUpdate: boolean; sourceHash: string }> {
+  const newHash = feedHash(feed, calendarEndDate())
 
   const latest = await getDb()
     .select({ sourceHash: gtfsVersions.sourceHash })
@@ -63,7 +57,7 @@ export async function checkOdptUpdate(
   return { hasUpdate: prevHash !== newHash, sourceHash: newHash }
 }
 
-export async function importOdpt(consumerKey: string, sourceHash: string): Promise<string> {
+export async function importOdpt(feed: OdptFeed, sourceHash: string): Promise<string> {
   const versionId = generateId()
   const jobId = generateId()
   const now = new Date().toISOString()
@@ -110,139 +104,20 @@ export async function importOdpt(consumerKey: string, sourceHash: string): Promi
       createdAt: now,
     })
 
-    // --- 1. バス停 ---
-    console.log('\nFetching bus stops...')
-    const poles = await fetchBusstopPoles(consumerKey)
-    console.log(`  ${poles.length} stops fetched. Inserting...`)
-    await batchInsert(
-      busStops,
-      poles.map((p) => ({
-        id: generateId(),
-        providerId: PROVIDER_ID,
-        gtfsVersionId: versionId,
-        stopId: p['owl:sameAs'],
-        stopName: p['dc:title'],
-        stopLat: p['geo:lat'] ?? null,
-        stopLon: p['geo:long'] ?? null,
-        createdAt: now,
-      }))
-    )
-    console.log(`  ✓ ${poles.length} stops`)
+    const base = { providerId: PROVIDER_ID, gtfsVersionId: versionId }
+    await batchInsert(busStops, feed.stops.map((row) => ({ id: generateId(), ...base, ...row, createdAt: now })))
+    console.log(`  ✓ ${feed.stops.length} stops`)
+    await batchInsert(busRoutes, feed.routes.map((row) => ({ id: generateId(), ...base, ...row, createdAt: now })))
+    console.log(`  ✓ ${feed.routes.length} routes`)
+    await batchInsert(busTrips, feed.trips.map((row) => ({ id: generateId(), ...base, ...row, createdAt: now })))
+    console.log(`  ✓ ${feed.trips.length} trips`)
+    await batchInsert(busStopTimes, feed.stopTimes.map((row) => ({ id: generateId(), ...base, ...row, createdAt: now })))
+    console.log(`  ✓ ${feed.stopTimes.length} stop_times`)
 
-    // --- 2. 路線パターン（direction lookup用） ---
-    console.log('Fetching route patterns...')
-    const patterns = await fetchBusroutePatterns(consumerKey)
-    const patternMap = new Map<string, { routeId: string; direction: number }>(
-      patterns.map((p) => [
-        p['owl:sameAs'],
-        { routeId: p['odpt:busroute'], direction: parseInt(p['odpt:direction']) || 0 },
-      ])
-    )
-    console.log(`  ${patterns.length} patterns fetched`)
-
-    // --- 3. 時刻表（trip + stop_times） ---
-    console.log('Fetching timetables...')
-    const timetables = await fetchBusTimetables(consumerKey)
-    console.log(`  ${timetables.length} timetables fetched`)
-
-    // 路線をまとめて重複排除
-    const routeShortNameMap = new Map<string, string>()
-    for (const tt of timetables) {
-      const patternInfo = patternMap.get(tt['odpt:busroutePattern'])
-      if (!patternInfo) continue
-      if (!routeShortNameMap.has(patternInfo.routeId)) {
-        routeShortNameMap.set(
-          patternInfo.routeId,
-          extractRouteShortName(tt['dc:title'], patternInfo.routeId)
-        )
-      }
-    }
-
-    console.log(`Inserting ${routeShortNameMap.size} routes...`)
-    await batchInsert(
-      busRoutes,
-      Array.from(routeShortNameMap.entries()).map(([routeId, shortName]) => ({
-        id: generateId(),
-        providerId: PROVIDER_ID,
-        gtfsVersionId: versionId,
-        routeId,
-        routeShortName: shortName,
-        routeLongName: null,
-        createdAt: now,
-      }))
-    )
-    console.log(`  ✓ ${routeShortNameMap.size} routes`)
-
-    // trips
-    console.log('Inserting trips...')
-    const validTimetables = timetables.filter((tt) => patternMap.has(tt['odpt:busroutePattern']))
-    await batchInsert(
-      busTrips,
-      validTimetables.map((tt) => {
-        const patternInfo = patternMap.get(tt['odpt:busroutePattern'])!
-        const serviceId = CALENDAR_MAP[tt['odpt:calendar']] ?? 'weekday'
-        const headsign = tt['odpt:busTimetableObject']
-          .find((o) => o['odpt:destinationSign'])?.['odpt:destinationSign'] ?? null
-        return {
-          id: generateId(),
-          providerId: PROVIDER_ID,
-          gtfsVersionId: versionId,
-          tripId: tt['owl:sameAs'],
-          routeId: patternInfo.routeId,
-          serviceId,
-          tripHeadsign: headsign,
-          directionId: patternInfo.direction,
-          createdAt: now,
-        }
-      })
-    )
-    console.log(`  ✓ ${validTimetables.length} trips`)
-
-    // stop_times（Tursoへの書込量が最大）
-    console.log('Inserting stop_times...')
-    const allStopTimes = buildStopTimeRows(validTimetables, versionId, now)
-    console.log(`  ${allStopTimes.length} stop_times to insert`)
-    await batchInsert(busStopTimes, allStopTimes, 100)
-    console.log(`  ✓ ${allStopTimes.length} stop_times`)
-
-    // --- 4. カレンダー（3種類） ---
-    console.log('Inserting calendar...')
     const startDate = now.split('T')[0].replace(/-/g, '')
-    const endYear = new Date().getFullYear() + 2
-    const endDate = `${endYear}1231`
-    await batchInsert(gtfsCalendar, [
-      {
-        id: generateId(),
-        providerId: PROVIDER_ID,
-        gtfsVersionId: versionId,
-        serviceId: 'weekday',
-        monday: 1, tuesday: 1, wednesday: 1, thursday: 1, friday: 1,
-        saturday: 0, sunday: 0,
-        startDate,
-        endDate,
-      },
-      {
-        id: generateId(),
-        providerId: PROVIDER_ID,
-        gtfsVersionId: versionId,
-        serviceId: 'saturday',
-        monday: 0, tuesday: 0, wednesday: 0, thursday: 0, friday: 0,
-        saturday: 1, sunday: 0,
-        startDate,
-        endDate,
-      },
-      {
-        id: generateId(),
-        providerId: PROVIDER_ID,
-        gtfsVersionId: versionId,
-        serviceId: 'holiday',
-        monday: 0, tuesday: 0, wednesday: 0, thursday: 0, friday: 0,
-        saturday: 0, sunday: 1,
-        startDate,
-        endDate,
-      },
-    ])
-    console.log('  ✓ 3 calendar entries (weekday / saturday / holiday)')
+    const endDate = calendarEndDate()
+    await batchInsert(gtfsCalendar, feed.services.map((row) => ({ id: generateId(), ...base, ...row, startDate, endDate })))
+    console.log(`  ✓ ${feed.services.length} calendar entries`)
 
     await getDb()
       .update(gtfsImportJobs)
@@ -271,43 +146,4 @@ export async function importOdpt(consumerKey: string, sourceHash: string): Promi
 
     throw err
   }
-}
-
-function buildStopTimeRows(
-  timetables: OdptBusTimetable[],
-  versionId: string,
-  now: string
-): Array<{
-  id: string
-  providerId: string
-  gtfsVersionId: string
-  tripId: string
-  stopId: string
-  arrivalTimeSeconds: number | null
-  departureTimeSeconds: number | null
-  stopSequence: number
-  createdAt: string
-}> {
-  const rows = []
-  for (const tt of timetables) {
-    const tripId = tt['owl:sameAs']
-    for (const obj of tt['odpt:busTimetableObject']) {
-      rows.push({
-        id: generateId(),
-        providerId: PROVIDER_ID,
-        gtfsVersionId: versionId,
-        tripId,
-        stopId: obj['odpt:busstopPole'],
-        arrivalTimeSeconds: obj['odpt:arrivalTime']
-          ? odptTimeToSeconds(obj['odpt:arrivalTime'])
-          : null,
-        departureTimeSeconds: obj['odpt:departureTime']
-          ? odptTimeToSeconds(obj['odpt:departureTime'])
-          : null,
-        stopSequence: obj['odpt:index'],
-        createdAt: now,
-      })
-    }
-  }
-  return rows
 }
