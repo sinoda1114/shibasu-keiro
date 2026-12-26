@@ -9,8 +9,8 @@ function authError(status: number): Error {
 const BASE_URL = 'https://api.odpt.org/api/v4'
 const OPERATOR = 'odpt.Operator:SotetsuBus'
 
-// ODPT Sotetsu Bus API は $limit/$skip をサポートしていない。
-// 全件が一度に返るため、リクエスト1回でフェッチする。
+// $limit/$skip が使えないため、リクエスト 1 回で取得する。
+// 時刻表は 1000 件ちょうどで返る（2026-11-01 の取り込みログ）ので、API の上限で一部が欠けている可能性が高い
 async function fetchAll<T>(resource: string, consumerKey: string): Promise<T[]> {
   const url = `${BASE_URL}/${resource}?odpt:operator=${OPERATOR}&acl:consumerKey=${consumerKey}`
   const res = await fetch(url)
@@ -32,7 +32,7 @@ export async function fetchBusTimetables(consumerKey: string): Promise<OdptBusTi
 }
 
 export async function fetchLatestDcDate(consumerKey: string): Promise<string | null> {
-  // 1件でも取得できれば dc:date を返す（全件フェッチは重いため BusstopPole で代用）
+  // 更新の有無は、件数の少ない BusstopPole の先頭の dc:date で判断する（時刻表だけの更新は見つけられない）
   const url = `${BASE_URL}/odpt:BusstopPole?odpt:operator=${OPERATOR}&acl:consumerKey=${consumerKey}`
   const res = await fetch(url)
   if (isOdptAuthFailure(res.status)) throw authError(res.status)

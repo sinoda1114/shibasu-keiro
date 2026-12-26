@@ -16,7 +16,7 @@ interface NearbyResultGroupProps {
 }
 
 function walkMinutes(distanceM: number): number {
-  return Math.ceil(distanceM / 67) // 徒歩速度 80m/分 ≒ 67m/分（余裕を持たせる）
+  return Math.ceil(distanceM / 67) // 直線距離なので、一般的な分速 80m より遅い分速 67m で見積もる
 }
 
 function calcMinutesUntil(depSec: number, nowSec: number): number | null {
