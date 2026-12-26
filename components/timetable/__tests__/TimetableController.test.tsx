@@ -53,6 +53,16 @@ describe('TimetableController の対象日の表示', () => {
     expect(requestedDates()).toEqual(['20261012'])
   })
 
+  it('有効期間が過ぎて前日の深夜便だけが届いたら、ほかの便が欠けていることを知らせる', async () => {
+    fetchMock.mockResolvedValue({ json: async () => ({
+      success: true, expired: true,
+      data: [{ headsign: '名古屋駅', entries: [{ hour: 0, minutes: [30] }], lastDeparture: { hour: 0, minute: 30 } }],
+    }) })
+    renderAt('2026-10-13T00:10:00+09:00')
+
+    expect(await screen.findByText('時刻表データの有効期間が過ぎています')).toBeInTheDocument()
+  })
+
   it('運行が無い日は、その日付を添えて知らせる', async () => {
     respond([])
     renderAt('2026-10-13T12:00:00+09:00')

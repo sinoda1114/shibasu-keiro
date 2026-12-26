@@ -58,13 +58,12 @@ export async function GET(req: NextRequest) {
   if (stops.length === 0) {
     return NextResponse.json({ success: false, error: 'バス停が見つかりません' }, { status: 404 })
   }
-  if (isCalendarExpired(calendar, dateStr)) {
-    console.error(`[api/timetable] GTFS の有効期間が切れています: ${providerId}`)
-    return dataUnavailableResponse(EXPIRED_VERSION_ERROR)
-  }
+  const expired = isCalendarExpired(calendar, dateStr)
+  if (expired) console.error(`[api/timetable] GTFS の有効期間が切れています: ${providerId}`)
   const serviceIds = resolveServiceIds(calendar, dateStr)
   const previousServiceIds = withPreviousLateNight ? resolveServiceIds(calendar, previousDate(dateStr)) : []
   if (serviceIds.length + previousServiceIds.length === 0) {
+    if (expired) return dataUnavailableResponse(EXPIRED_VERSION_ERROR)
     return NextResponse.json({ success: true, data: [] }, { headers: { 'Cache-Control': cacheControl } })
   }
 
@@ -114,6 +113,9 @@ export async function GET(req: NextRequest) {
     )
     .orderBy(busStopTimes.departureTimeSeconds)
 
+  // 期間の最終日の深夜便は翌日の 0 時台に走るので、それがあれば期限切れでも返す
+  if (expired && rows.length === 0) return dataUnavailableResponse(EXPIRED_VERSION_ERROR)
+
   // headsign ごとにグループ化して時刻表を構築
   const byHeadsign = new Map<string, Set<number>>()
   for (const row of rows) {
@@ -146,7 +148,7 @@ export async function GET(req: NextRequest) {
     return { headsign, entries, lastDeparture: { hour: lastH, minute: lastM } }
   })
 
-  return NextResponse.json({ success: true, data }, {
-    headers: { 'Cache-Control': cacheControl },
+  return NextResponse.json({ success: true, data, expired }, {
+    headers: { 'Cache-Control': expired ? 'no-store' : cacheControl },
   })
 }

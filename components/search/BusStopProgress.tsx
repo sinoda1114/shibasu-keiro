@@ -43,21 +43,22 @@ export function BusStopProgress({ tripId, fromStopName, toStopName, date, depart
   const nowSec = getSecondsSinceJstDate(date, now)
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
-  const currentKey = `${tripId}|${fromStopName}|${toStopName}|${departureSeconds}|${provider}`
+  const currentKey = `${tripId}|${fromStopName}|${toStopName}|${date}|${departureSeconds}|${provider}`
   const loading = stopsData === null || stopsData.key !== currentKey
   const stops = loading ? [] : stopsData.stops
 
   useEffect(() => {
-    const key = `${tripId}|${fromStopName}|${toStopName}|${departureSeconds}|${provider}`
+    const key = `${tripId}|${fromStopName}|${toStopName}|${date}|${departureSeconds}|${provider}`
+    // API は date を使わないが、CDN が改正前のダイヤの応答を別の日の検索に返さないよう URL に入れる
     fetch(
-      `/api/routes/trip-stops?tripId=${encodeURIComponent(tripId)}&from=${encodeURIComponent(fromStopName)}&to=${encodeURIComponent(toStopName)}&dep=${departureSeconds}&provider=${encodeURIComponent(provider)}`
+      `/api/routes/trip-stops?tripId=${encodeURIComponent(tripId)}&from=${encodeURIComponent(fromStopName)}&to=${encodeURIComponent(toStopName)}&date=${date}&dep=${departureSeconds}&provider=${encodeURIComponent(provider)}`
     )
       .then((r) => r.json())
       .then((json: { success: boolean; data?: TripStop[] }) => {
         setStopsData({ key, stops: json.success ? (json.data ?? []) : [] })
       })
       .catch(() => setStopsData({ key, stops: [] }))
-  }, [tripId, fromStopName, toStopName, departureSeconds, provider])
+  }, [tripId, fromStopName, toStopName, date, departureSeconds, provider])
 
   useEffect(() => {
     timerRef.current = setInterval(() => setNow(new Date()), 30_000)

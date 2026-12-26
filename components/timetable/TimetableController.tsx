@@ -32,13 +32,15 @@ type FetchState = {
   date: string | null
   loading: boolean
   error: string | null
+  /** GTFS の有効期間が過ぎていて、前日の深夜便だけを出しているか */
+  expired: boolean
   directions: TimetableDirection[]
   directionIndex: string
 }
 
 type FetchAction =
   | { type: 'FETCH_START'; date: string }
-  | { type: 'FETCH_SUCCESS'; directions: TimetableDirection[]; initialHeadsign?: string }
+  | { type: 'FETCH_SUCCESS'; directions: TimetableDirection[]; expired: boolean; initialHeadsign?: string }
   | { type: 'FETCH_ERROR'; message: string }
   | { type: 'SET_DIRECTION'; index: string }
 
@@ -46,6 +48,7 @@ const initialFetchState: FetchState = {
   date: null,
   loading: true,
   error: null,
+  expired: false,
   directions: [],
   directionIndex: '0',
 }
@@ -58,7 +61,7 @@ function fetchReducer(state: FetchState, action: FetchAction): FetchState {
       const matched = action.initialHeadsign
         ? action.directions.findIndex((d) => d.headsign === action.initialHeadsign)
         : -1
-      return { ...state, loading: false, error: null, directions: action.directions, directionIndex: matched >= 0 ? String(matched) : '0' }
+      return { ...state, loading: false, error: null, expired: action.expired, directions: action.directions, directionIndex: matched >= 0 ? String(matched) : '0' }
     }
     case 'FETCH_ERROR':
       return { ...state, loading: false, error: action.message }
@@ -95,7 +98,7 @@ export function TimetableController({ stopName, provider, initialHeadsign }: Tim
   const currentTime = clock.time
   // 今日の時刻表を 0 時過ぎに見ているときは、前日の深夜便も出す
   const withLateNight = dayType === clock.dayType && currentTime.hour < LATE_NIGHT_END_HOUR
-  const [{ date, loading, error, directions, directionIndex }, dispatch] = useReducer(
+  const [{ date, loading, error, expired, directions, directionIndex }, dispatch] = useReducer(
     fetchReducer,
     initialFetchState,
   )
@@ -137,10 +140,10 @@ export function TimetableController({ stopName, provider, initialHeadsign }: Tim
     if (withLateNight) params.set('lateNight', '1')
     fetch(`/api/timetable?${params}`, { signal: controller.signal })
       .then((r) => r.json())
-      .then((json: { success: boolean; error?: string; data: TimetableDirection[] }) => {
+      .then((json: { success: boolean; error?: string; data: TimetableDirection[]; expired?: boolean }) => {
         if (controller.signal.aborted) return
         if (!json.success) throw new Error(json.error ?? 'データ取得に失敗しました')
-        dispatch({ type: 'FETCH_SUCCESS', directions: json.data, initialHeadsign })
+        dispatch({ type: 'FETCH_SUCCESS', directions: json.data, expired: json.expired ?? false, initialHeadsign })
       })
       .catch((e: unknown) => {
         // 中断による AbortError はエラーとして出さない
@@ -188,6 +191,12 @@ export function TimetableController({ stopName, provider, initialHeadsign }: Tim
       {!loading && error && (
         <Alert icon={<IconAlertCircle size={16} />} color="red" title="エラー">
           {error}
+        </Alert>
+      )}
+
+      {!loading && !error && expired && (
+        <Alert icon={<IconAlertCircle size={16} />} color="yellow" title="時刻表データの有効期間が過ぎています">
+          前日の深夜便だけを表示しています。この日のほかの便は、データの更新をお待ちください。
         </Alert>
       )}
 

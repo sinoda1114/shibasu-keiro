@@ -172,6 +172,25 @@ describe('検索画面: 事業者ごとの案内', () => {
     expect(new URL(push.mock.calls[0][0], 'http://localhost').searchParams.get('provider')).toBe('sotetsu_bus')
   })
 
+  it('時刻表へは、指定の時刻で除いた便ではなく、表示中の便の事業者と方面で移動する', async () => {
+    mockApi({ success: true, data: [
+      { ...TRIP, departureSeconds: 7 * 3600, headsign: '梅の木', providerId: 'sotetsu_bus', providerDisplayName: '相鉄バス' },
+      TRIP,
+    ] })
+    renderPage('from=横浜駅前&to=高島町&area=yokohama&time=07:30&timeMode=depart')
+    await screen.findByText('次に乗れるバス')
+    fireEvent.click(screen.getByRole('button', { name: '横浜駅前の時刻表を見る' }))
+    const params = new URL(push.mock.calls[0][0], 'http://localhost').searchParams
+    expect([params.get('provider'), params.get('headsign')]).toEqual(['yokohama_city_bus', '高島町'])
+  })
+
+  it('期限切れの事業者の深夜便を、その日の終バスとして案内しない', async () => {
+    mockApi({ success: true, data: [{ ...TRIP, departureTime: '00:30', departureSeconds: 1800 }], missingProviders: [], expiredProviders: ['yokohama_city_bus'] })
+    renderPage('from=横浜駅前&to=高島町&area=yokohama&time=08:00&timeMode=depart')
+    expect(await screen.findByText('この時間帯に運行するバスはありません')).toBeInTheDocument()
+    expect(screen.queryByText(/最終便/)).not.toBeInTheDocument()
+  })
+
   it('行き先が無い便に「行き」だけを出さない', async () => {
     mockApi({ success: true, data: [{ ...TRIP, headsign: null }] })
     renderPage('from=横浜駅前&to=高島町&area=yokohama')

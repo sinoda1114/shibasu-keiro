@@ -34,7 +34,7 @@ export interface DirectRouteResponse {
   sotetsuStopsExist: boolean
   /** 有効な GTFS の版が無く、検索できなかった事業者の ID。欠けが無ければ空配列 */
   missingProviders: string[]
-  /** GTFS の有効期間が検索日より前に終わっていて、検索できなかった事業者の ID */
+  /** GTFS の有効期間が検索日より前に終わっていて、検索日の便が分からない事業者の ID（前日の深夜便は data に入る） */
   expiredProviders: string[]
 }
 
@@ -43,7 +43,7 @@ async function queryOneProvider(
   fromName: string,
   toName: string,
   dateStr: string
-): Promise<ProviderResult<DirectRouteResult[]>> {
+): Promise<ProviderResult<DirectRouteResult>> {
   const versionId = await getActiveVersionId(providerId)
   if (!versionId) return { status: 'missing' }
 
@@ -58,7 +58,6 @@ async function queryOneProvider(
         inArray(busStops.stopName, [fromName, toName])
       )),
   ])
-  if (isCalendarExpired(calendar, dateStr)) return { status: 'expired' }
 
   const trips = await findDirectTrips({
     providerId,
@@ -71,7 +70,7 @@ async function queryOneProvider(
 
   const providerDisplayName = providerIdToDisplayName(providerId)
   return {
-    status: 'ok',
+    status: isCalendarExpired(calendar, dateStr) ? 'expired' : 'ok',
     value: trips.map((t) => ({
       tripId: t.tripId,
       routeId: t.routeId,
@@ -132,7 +131,6 @@ export async function GET(req: NextRequest) {
   if (!outcome.ok) return outcome.response
 
   const data = outcome.results
-    .flat()
     .sort((a, b) => a.departureSeconds - b.departureSeconds)
 
   const { missingProviders, expiredProviders } = outcome

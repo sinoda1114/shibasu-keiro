@@ -63,7 +63,7 @@ async function queryOneProvider(
   lon: number,
   toName: string,
   dateStr: string
-): Promise<ProviderResult<NearbyStop[]>> {
+): Promise<ProviderResult<NearbyStop>> {
   const versionId = await getActiveVersionId(providerId)
   if (!versionId) return { status: 'missing' }
 
@@ -96,7 +96,6 @@ async function queryOneProvider(
         )
       ),
   ])
-  if (isCalendarExpired(calendar, dateStr)) return { status: 'expired' }
 
   const nearbyStops = boxStops
     .map((s) => ({ ...s, distanceM: haversineM(lat, lon, s.stopLat!, s.stopLon!) }))
@@ -115,7 +114,7 @@ async function queryOneProvider(
   const tripsByStopName = Map.groupBy(trips, (t) => t.fromStopName)
 
   return {
-    status: 'ok',
+    status: isCalendarExpired(calendar, dateStr) ? 'expired' : 'ok',
     value: [...tripsByStopName].map(([stopName, stopTrips]) => ({
       stopName,
       // 同じ名前ののりばのうち、いちばん近いものまでの距離
@@ -176,18 +175,13 @@ export async function GET(req: NextRequest) {
 
   // 全プロバイダーの NearbyStop をマージ: 同stopName は distanceM が小さい方を代表に
   const merged = new Map<string, NearbyStop>()
-  for (const stops of outcome.results) {
-    for (const stop of stops) {
-      const existing = merged.get(stop.stopName)
-      if (!existing) {
-        merged.set(stop.stopName, { ...stop })
-      } else {
-        if (stop.distanceM < existing.distanceM) {
-          existing.distanceM = stop.distanceM
-        }
-        existing.trips = [...existing.trips, ...stop.trips]
-        existing.trips.sort((a, b) => a.departureSeconds - b.departureSeconds)
-      }
+  for (const stop of outcome.results) {
+    const existing = merged.get(stop.stopName)
+    if (!existing) {
+      merged.set(stop.stopName, { ...stop })
+    } else {
+      existing.distanceM = Math.min(existing.distanceM, stop.distanceM)
+      existing.trips = [...existing.trips, ...stop.trips].sort((a, b) => a.departureSeconds - b.departureSeconds)
     }
   }
 

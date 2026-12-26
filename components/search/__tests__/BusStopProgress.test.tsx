@@ -27,6 +27,12 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('検索した日を API の URL に入れる（ダイヤ改正の前後で CDN の応答を共有しない）', async () => {
+  renderAt('2026-10-13T07:00:00+09:00', '20261013')
+  await screen.findByText('中間')
+  expect(String(vi.mocked(fetch).mock.calls[0][0])).toContain('date=20261013')
+})
+
 describe('BusStopProgress のバスの位置', () => {
   it('今日の便は、今の時刻の位置を出す', async () => {
     renderAt('2026-10-13T09:30:00+09:00', '20261013')

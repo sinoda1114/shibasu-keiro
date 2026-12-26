@@ -187,7 +187,9 @@ function SearchResultContent() {
   const nearbyStops = nearbyResults
     .map((s) => ({ ...s, trips: filterByTime(s.trips, timeSeconds, isArriveMode) }))
     .filter((s) => s.trips.length > 0)
-  const lastBus = !isArriveMode && results.length > 0 ? results[results.length - 1] : null
+  // 期限切れの事業者は前日の深夜便しか届かず、その日の終バスは分からない
+  const lastResult = results.at(-1)
+  const lastBus = !isArriveMode && lastResult && !expiredProviders.includes(lastResult.providerId) ? lastResult : null
   const isServiceOver = nowSec !== null && lastBus !== null && lastBus.departureSeconds < nowSec
   const [nextBus, ...restBuses] = filtered
   const otherBuses = restBuses.slice(0, 4)
@@ -265,9 +267,9 @@ function SearchResultContent() {
               radius="md"
               leftSection={<IconClock size={rem(16)} stroke={1.5} />}
               onClick={() => {
-                const firstHeadsign = results[0]?.headsign
-                const params = new URLSearchParams({ stopName: from, provider: results[0]?.providerId ?? firstProviderId })
-                if (firstHeadsign) params.set('headsign', firstHeadsign)
+                const shownBus = nextBus ?? results[0]
+                const params = new URLSearchParams({ stopName: from, provider: shownBus?.providerId ?? firstProviderId })
+                if (shownBus?.headsign) params.set('headsign', shownBus.headsign)
                 router.push(`/timetable?${params}`)
               }}
               style={{ alignSelf: 'flex-start' }}
@@ -315,7 +317,7 @@ function SearchResultContent() {
             color="yellow"
             radius="md"
           >
-            {expiredProviderNames}の時刻表データは更新待ちのため、{expiredProviderNames}の便は表示していません。
+            {expiredProviderNames}の時刻表データは更新待ちのため、前日から続く深夜便を除き、{expiredProviderNames}の便は表示していません。
           </Alert>
         )}
 
@@ -420,7 +422,9 @@ function SearchResultContent() {
               ? '指定時刻までに到着できるバスはありません。ダイヤ区分や時刻を変えてお試しください。'
               : isServiceOver
                 ? `この路線の最終便（${lastBus!.departureTime} 発）はすでに終了しています。`
-                : `指定の時刻より後の便はありません。この路線の最終便は ${lastBus?.departureTime} 発です。`}
+                : lastBus
+                  ? `指定の時刻より後の便はありません。この路線の最終便は ${lastBus.departureTime} 発です。`
+                  : '指定の時刻に合う便が見つかりませんでした。'}
           </Alert>
         )}
 

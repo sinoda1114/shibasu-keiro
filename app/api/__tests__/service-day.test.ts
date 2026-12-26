@@ -27,8 +27,10 @@ const NEW_YEAR = '20270101' // 金曜。横浜の例外の収録は 2026-12-31 �
 const at = (h: number, m = 0) => h * 3600 + m * 60
 let dir: string
 
-type Stop = [stopId: string, seconds: number]
+type Stop = [stopId: string, seconds: number, untimed?: 'untimed']
 interface Trip { id: string; service: string; stops: Stop[] }
+const VALID_UNTIL = '20271231' // 名古屋の版の最終日（金曜）
+const DAY_AFTER_EXPIRY = '20280101'
 
 async function seedProvider(providerId: string, endDate: string, stops: Record<string, [name: string, lat: number]>, trips: Trip[]) {
   const db = getDb()
@@ -46,8 +48,8 @@ async function seedProvider(providerId: string, endDate: string, stops: Record<s
     ({ ...base, id: `${providerId}-${stopId}`, stopId, stopName, stopLat, stopLon: 137, createdAt: NOW })))
   await db.insert(busTrips).values(trips.map((t) =>
     ({ ...base, id: `${providerId}-${t.id}`, tripId: t.id, routeId: 'R', serviceId: t.service, tripHeadsign: '行先', createdAt: NOW })))
-  await db.insert(busStopTimes).values(trips.flatMap((t) => t.stops.map(([stopId, sec], i) =>
-    ({ ...base, id: `${providerId}-${t.id}-${i}`, tripId: t.id, stopId, arrivalTimeSeconds: sec, departureTimeSeconds: sec, stopSequence: i + 1, createdAt: NOW }))))
+  await db.insert(busStopTimes).values(trips.flatMap((t) => t.stops.map(([stopId, sec, untimed], i) =>
+    ({ ...base, id: `${providerId}-${t.id}-${i}`, tripId: t.id, stopId, arrivalTimeSeconds: untimed ? null : sec, departureTimeSeconds: untimed ? null : sec, stopSequence: i + 1, createdAt: NOW }))))
 }
 
 async function get(handler: (req: NextRequest) => Promise<Response>, url: string) {
@@ -62,13 +64,14 @@ beforeAll(async () => {
   dir = mkdtempSync(path.join(tmpdir(), 'shibasu-day-'))
   process.env.TURSO_DATABASE_URL = `file:${path.join(dir, 'test.db')}`
   await migrate(getDb(), { migrationsFolder: path.resolve(__dirname, '../../../drizzle/migrations') })
-  await seedProvider('nagoya_city_bus', '20271231',
+  await seedProvider('nagoya_city_bus', VALID_UNTIL,
     { A: ['栄', 35.1], B: ['中間', 35.2], C: ['大曽根', 35.3], L: ['循環起点', 35.4], M: ['循環途中', 35.5], P: ['100%広場', 35.6] },
     [
       { id: 'WD-early', service: 'WD', stops: [['A', at(6)], ['B', at(6, 10)], ['C', at(6, 20)]] },
       { id: 'WD-late', service: 'WD', stops: [['A', at(24, 30)], ['B', at(24, 40)], ['C', at(24, 50)]] },
       { id: 'SA-late', service: 'SA', stops: [['A', at(25)], ['C', at(25, 20)]] },
       { id: 'LOOP', service: 'WD', stops: [['L', at(10)], ['M', at(10, 10)], ['L', at(10, 30)], ['M', at(10, 40)]] },
+      { id: 'UNTIMED', service: 'WD', stops: [['P', at(8)], ['M', 0, 'untimed'], ['B', at(8, 20)], ['M', at(8, 30)]] },
       ...Array.from({ length: 510 }, (_, i) => ({ id: `BUSY${i}`, service: 'SU', stops: [['B', at(5) + i * 60], ['C', at(5, 9) + i * 60]] as Stop[] })),
     ])
   await seedProvider('yokohama_city_bus', '20270531', { A: ['横浜駅前', 35.1], C: ['高島町', 35.3] }, [
@@ -142,6 +145,13 @@ describe('同じ停留所を 2 度通る循環路線', () => {
     const { body } = await get(tripStops, `/api/routes/trip-stops?tripId=LOOP&from=循環起点&to=循環途中&dep=${at(10, 30)}`)
     expect(body.data.map((s: { stopSequence: number }) => s.stopSequence)).toEqual([3, 4])
   })
+
+  it('経路の詳細は、先に通る到着時刻の無い同名の停留所で終わらず、検索結果の降車地点まで返す', async () => {
+    const search = await get(direct, `/api/routes/direct?from=${encodeURIComponent('100%広場')}&to=循環途中&date=${TUESDAY}`)
+    expect(rides(search.body.data)).toEqual(['UNTIMED 08:00-08:30'])
+    const { body } = await get(tripStops, `/api/routes/trip-stops?tripId=UNTIMED&from=${encodeURIComponent('100%広場')}&to=循環途中&dep=${at(8)}`)
+    expect(body.data.map((s: { stopSequence: number }) => s.stopSequence)).toEqual([1, 2, 3, 4])
+  })
 })
 
 it('1 日の便が 500 本を超える区間でも、終バスまで返す', async () => {
@@ -167,6 +177,21 @@ describe('版の有効期間', () => {
     expect(status).toBe(200)
     expect(body).toMatchObject({ data: [], expiredProviders: ['sotetsu_bus'], missingProviders: [], sotetsuStopsExist: false })
     expect(cache).toBe('no-store')
+  })
+
+  it('最終日の翌日でも、前日から続く深夜便は期限切れの知らせと一緒に返す', async () => {
+    const search = await get(direct, `/api/routes/direct?from=栄&to=大曽根&date=${DAY_AFTER_EXPIRY}`)
+    expect(search).toMatchObject({ status: 200, cache: 'no-store', body: { expiredProviders: ['nagoya_city_bus'] } })
+    expect(rides(search.body.data)).toEqual(['WD-late 00:30-00:50'])
+
+    const near = await get(nearby, `/api/routes/nearby?lat=35.1&lon=137&to=大曽根&date=${DAY_AFTER_EXPIRY}`)
+    expect(near).toMatchObject({ status: 200, body: { expiredProviders: ['nagoya_city_bus'] } })
+    expect(rides(near.body.data[0].trips)).toEqual(['WD-late 00:30-00:50'])
+
+    const board = await get(timetable, `/api/timetable?stopName=栄&date=${DAY_AFTER_EXPIRY}&lateNight=1`)
+    expect(board).toMatchObject({ status: 200, cache: 'no-store', body: { expired: true } })
+    expect(board.body.data[0].entries).toEqual([{ hour: 0, minutes: [30] }])
+    expect((await get(timetable, `/api/timetable?stopName=栄&date=${DAY_AFTER_EXPIRY}`)).status).toBe(503)
   })
 
   it.each([

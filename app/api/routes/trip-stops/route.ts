@@ -88,7 +88,8 @@ export async function GET(req: NextRequest) {
       offset = DAY_SECONDS
     }
   }
-  const toIdx = rows.findIndex((r, i) => i > fromIdx && r.stopName === toName)
+  // 検索（findDirectTrips）と同じく、到着時刻の無い通過は降車地点にしない
+  const toIdx = rows.findIndex((r, i) => i > fromIdx && r.stopName === toName && r.arrivalTimeSeconds !== null)
 
   if (fromIdx < 0 || toIdx < 0) {
     return NextResponse.json({ success: true, data: [] })
