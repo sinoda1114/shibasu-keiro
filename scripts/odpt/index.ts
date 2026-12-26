@@ -1,4 +1,4 @@
-import { checkOdptUpdate, importOdpt } from './import'
+import { checkOdptUpdate, fetchOdptFeed, importOdpt } from './import'
 import { resolveOdptConsumerKey } from './consumer-key'
 import { validateImport } from '../gtfs/validate'
 import { activateVersion } from '../gtfs/activate'
@@ -11,9 +11,10 @@ async function main(): Promise<void> {
   if (!consumerKey) throw new Error('ODPT_CONSUMER_KEY が設定されていません（または YOKOHAMA_GTFS_URL からキーを取得できませんでした）')
   if (!process.env.TURSO_DATABASE_URL) throw new Error('TURSO_DATABASE_URL is not set')
 
-  // 1. 更新チェック（dc:date で差分検出）
+  // 1. 全データを読み、有効な版と中身が違うときだけ取り込む
   console.log(`Checking for ODPT updates (${PROVIDER_ID})...`)
-  const { hasUpdate, sourceHash } = await checkOdptUpdate(consumerKey)
+  const feed = await fetchOdptFeed(consumerKey)
+  const { hasUpdate, sourceHash } = await checkOdptUpdate(feed)
 
   if (!hasUpdate) {
     console.log('No update detected. Skipping import.')
@@ -22,8 +23,8 @@ async function main(): Promise<void> {
 
   console.log(`Update detected (sourceHash: ${sourceHash}). Starting import...`)
 
-  // 2. ODPT API からフェッチしてDB取込（staging）
-  const versionId = await importOdpt(consumerKey, sourceHash)
+  // 2. DB に取り込む（staging）
+  const versionId = await importOdpt(feed, sourceHash)
 
   // 3. 検証
   const valid = await validateImport(versionId)

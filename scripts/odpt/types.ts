@@ -27,7 +27,6 @@ export interface OdptBusTimetableObject {
 
 export interface OdptBusTimetable {
   'owl:sameAs': string
-  'dc:date'?: string
   'dc:title'?: string
   'odpt:calendar': string
   'odpt:busroutePattern': string
