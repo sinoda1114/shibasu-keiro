@@ -6,6 +6,7 @@ import {
   getActiveVersionId,
   secondsToHHMM,
 } from '@/lib/gtfs/service-resolver'
+import { DAY_SECONDS } from '@/lib/gtfs/direct-trips'
 
 export interface TripStop {
   stopName: string
@@ -22,6 +23,15 @@ export async function GET(req: NextRequest) {
   const fromName = searchParams.get('from')?.trim()
   const toName = searchParams.get('to')?.trim()
   const providerId = searchParams.get('provider') ?? 'nagoya_city_bus'
+  // 検索結果の出発時刻（検索した日の 0 時からの秒数）
+  const depParam = searchParams.get('dep')
+
+  if (depParam !== null && !/^\d+$/.test(depParam)) {
+    return NextResponse.json(
+      { success: false, error: 'dep は秒数で指定してください' },
+      { status: 400 }
+    )
+  }
 
   if (!tripId || !fromName || !toName) {
     return NextResponse.json(
@@ -63,24 +73,39 @@ export async function GET(req: NextRequest) {
     )
     .orderBy(busStopTimes.stopSequence)
 
-  const fromIdx = rows.findIndex((r) => r.stopName === fromName)
-  let toIdx = -1
-  for (let i = rows.length - 1; i >= 0; i--) {
-    if (rows[i].stopName === toName) { toIdx = i; break }
+  // 前日の深夜便は検索結果では当日の時刻（0:30 など）に直されているので、24 時間後の時刻でも探す
+  const dep = depParam === null ? null : Number(depParam)
+  const departsAt = (seconds: number) =>
+    rows.findIndex((r) => r.stopName === fromName && r.departureTimeSeconds === seconds)
+  let offset = 0
+  let fromIdx: number
+  if (dep === null) {
+    fromIdx = rows.findIndex((r) => r.stopName === fromName)
+  } else {
+    fromIdx = departsAt(dep)
+    if (fromIdx < 0) {
+      fromIdx = departsAt(dep + DAY_SECONDS)
+      offset = DAY_SECONDS
+    }
   }
+  const toIdx = rows.findIndex((r, i) => i > fromIdx && r.stopName === toName)
 
-  if (fromIdx < 0 || toIdx < 0 || fromIdx >= toIdx) {
+  if (fromIdx < 0 || toIdx < 0) {
     return NextResponse.json({ success: true, data: [] })
   }
 
-  const data: TripStop[] = rows.slice(fromIdx, toIdx + 1).map((r) => ({
-    stopName: r.stopName,
-    arrivalTimeSeconds: r.arrivalTimeSeconds,
-    departureTimeSeconds: r.departureTimeSeconds,
-    arrivalTime: r.arrivalTimeSeconds != null ? secondsToHHMM(r.arrivalTimeSeconds) : null,
-    departureTime: r.departureTimeSeconds != null ? secondsToHHMM(r.departureTimeSeconds) : null,
-    stopSequence: r.stopSequence,
-  }))
+  const data: TripStop[] = rows.slice(fromIdx, toIdx + 1).map((r) => {
+    const arrival = r.arrivalTimeSeconds === null ? null : r.arrivalTimeSeconds - offset
+    const departure = r.departureTimeSeconds === null ? null : r.departureTimeSeconds - offset
+    return {
+      stopName: r.stopName,
+      arrivalTimeSeconds: arrival,
+      departureTimeSeconds: departure,
+      arrivalTime: arrival === null ? null : secondsToHHMM(arrival),
+      departureTime: departure === null ? null : secondsToHHMM(departure),
+      stopSequence: r.stopSequence,
+    }
+  })
 
   return NextResponse.json({ success: true, data }, {
     headers: { 'Cache-Control': 's-maxage=3600, stale-while-revalidate=86400' },

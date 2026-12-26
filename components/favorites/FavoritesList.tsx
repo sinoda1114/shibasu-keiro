@@ -15,6 +15,7 @@ import {
   reverseFavorite,
   type FavoriteRoute,
 } from '@/lib/favorites/local-storage'
+import { displayNameToProviderId, getAreaConfig } from '@/lib/providers/providers'
 import { useIsHydrated } from '@/lib/use-is-hydrated'
 import { FavoriteCard } from './FavoriteCard'
 import { notifyFavoriteUnsaved } from './notify-favorite-unsaved'
@@ -48,7 +49,8 @@ export function FavoritesList() {
 
   const handleTimetable = useCallback(
     (route: FavoriteRoute) => {
-      router.push(`/timetable?stopName=${encodeURIComponent(route.fromStopName)}`)
+      const provider = displayNameToProviderId(route.providerDisplayName) ?? getAreaConfig(route.areaId).providerIds[0]
+      router.push(`/timetable?${new URLSearchParams({ stopName: route.fromStopName, provider })}`)
     },
     [router]
   )

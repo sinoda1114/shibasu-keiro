@@ -159,7 +159,7 @@ describe('TimetableController を開いたまま日付をまたぐ', () => {
 
     await advance(2 * 60 * 1000)
 
-    expect(screen.getByText('10/14（水）の運行')).toBeInTheDocument()
+    expect(screen.getByText(/^10\/14（水）の運行/)).toBeInTheDocument()
     expect(requestedDates()).toEqual(['20261013', '20261014'])
     // 現在時刻も 0:01 に進むので、6:30 は過去ではなく次の便として強調される
     expect(screen.getByText('30').closest('.mantine-Badge-root')).not.toBeNull()
@@ -176,7 +176,40 @@ describe('TimetableController を開いたまま日付をまたぐ', () => {
 
     await advance(5 * 1000)
 
+    expect(screen.getByText(/^10\/14（水）の運行/)).toBeInTheDocument()
+  })
+
+  it('開いたままでも次の便の強調が今の時刻に進み、同じ日なら引き直さない', async () => {
+    respond([{ headsign: '名古屋駅', entries: [{ hour: 12, minutes: [1, 30] }], lastDeparture: { hour: 12, minute: 30 } }])
+    await renderWithTimersAt('2026-10-13T12:00:00+09:00')
+    expect(screen.getByText('01').closest('.mantine-Badge-root')).not.toBeNull()
+
+    await advance(2 * 60 * 1000)
+
+    expect(screen.getByText('01').closest('.mantine-Badge-root')).toBeNull()
+    expect(screen.getByText('30').closest('.mantine-Badge-root')).not.toBeNull()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('0 時から 4 時までの今日の時刻表は前日の深夜便も引き、4 時を過ぎたら外す', async () => {
+    respond([])
+    const lateNightParams = () =>
+      fetchMock.mock.calls.map(([url]) => new URL(String(url), 'http://localhost').searchParams.get('lateNight'))
+    await renderWithTimersAt('2026-10-14T03:59:00+09:00')
+    expect(screen.getByText('10/14（水）の運行（前日の深夜便を含む）')).toBeInTheDocument()
+
+    await advance(2 * 60 * 1000)
+
     expect(screen.getByText('10/14（水）の運行')).toBeInTheDocument()
+    expect(lateNightParams()).toEqual(['1', null])
+  })
+
+  it('別の区分を選んでいれば、0 時過ぎでも前日の深夜便は引かない', async () => {
+    respond([])
+    await renderWithTimersAt('2026-10-14T00:10:00+09:00')
+    fireEvent.click(screen.getByText('土曜'))
+    await act(async () => {})
+    expect(screen.getByText('10/17（土）の運行')).toBeInTheDocument()
   })
 
   it('区分を自分で選んでいなければ、日付をまたいだら今日の区分を選び直す（金曜 → 土曜）', async () => {
@@ -187,7 +220,7 @@ describe('TimetableController を開いたまま日付をまたぐ', () => {
     await advance(2 * 60 * 1000)
 
     expect(screen.getByRole('radio', { name: '土曜' })).toBeChecked()
-    expect(screen.getByText('10/17（土）の運行')).toBeInTheDocument()
+    expect(screen.getByText(/^10\/17（土）の運行/)).toBeInTheDocument()
     expect(requestedDates()).toEqual(['20261016', '20261017'])
   })
 

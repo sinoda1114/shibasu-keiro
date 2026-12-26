@@ -1,16 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { and, between, eq, inArray, isNotNull, lt } from 'drizzle-orm'
-import { alias } from 'drizzle-orm/sqlite-core'
+import { and, between, eq } from 'drizzle-orm'
 import { getDb } from '@/lib/db/client'
-import { busRoutes, busStops, busStopTimes, busTrips } from '@/lib/db/schema'
+import { busStops } from '@/lib/db/schema'
 import {
   getActiveVersionId,
-  resolveServiceIds,
+  isCalendarExpired,
+  loadServiceCalendar,
   secondsToHHMM,
 } from '@/lib/gtfs/service-resolver'
+import { findDirectTrips } from '@/lib/gtfs/direct-trips'
 import { getAreaConfig, providerIdToDisplayName } from '@/lib/providers/providers'
-import { formatJstYYYYMMDD } from '@/lib/jst'
-import { collectProviderResults } from '@/app/api/routes/provider-results'
+import { formatJstYYYYMMDD, isYYYYMMDD } from '@/lib/jst'
+import { collectProviderResults, type ProviderResult } from '@/app/api/routes/provider-results'
 
 export interface NearbyTrip {
   tripId: string
@@ -36,6 +37,8 @@ export interface NearbyRouteResponse {
   date: string
   /** 有効な GTFS の版が無く、検索できなかった事業者の ID。欠けが無ければ空配列 */
   missingProviders: string[]
+  /** GTFS の有効期間が検索日より前に終わっていて、検索できなかった事業者の ID */
+  expiredProviders: string[]
 }
 
 // 500m の緯度・経度オフセット（概算）
@@ -60,160 +63,76 @@ async function queryOneProvider(
   lon: number,
   toName: string,
   dateStr: string
-): Promise<NearbyStop[] | null> {
-  // 版が無い（インポートの障害）ときは null。便が無い空配列と区別する
+): Promise<ProviderResult<NearbyStop[]>> {
   const versionId = await getActiveVersionId(providerId)
-  if (!versionId) return null
+  if (!versionId) return { status: 'missing' }
 
-  const serviceIds = await resolveServiceIds(providerId, versionId, dateStr)
-  if (serviceIds.length === 0) return []
+  const [calendar, boxStops, toStops] = await Promise.all([
+    loadServiceCalendar(providerId, versionId),
+    getDb()
+      .select({
+        stopId: busStops.stopId,
+        stopName: busStops.stopName,
+        stopLat: busStops.stopLat,
+        stopLon: busStops.stopLon,
+      })
+      .from(busStops)
+      .where(
+        and(
+          eq(busStops.providerId, providerId),
+          eq(busStops.gtfsVersionId, versionId),
+          between(busStops.stopLat, lat - LAT_DELTA, lat + LAT_DELTA),
+          between(busStops.stopLon, lon - LON_DELTA, lon + LON_DELTA)
+        )
+      ),
+    getDb()
+      .select({ stopId: busStops.stopId })
+      .from(busStops)
+      .where(
+        and(
+          eq(busStops.providerId, providerId),
+          eq(busStops.gtfsVersionId, versionId),
+          eq(busStops.stopName, toName)
+        )
+      ),
+  ])
+  if (isCalendarExpired(calendar, dateStr)) return { status: 'expired' }
 
-  const nearbyRaw = await getDb()
-    .selectDistinct({
-      stopId: busStops.stopId,
-      stopName: busStops.stopName,
-      stopLat: busStops.stopLat,
-      stopLon: busStops.stopLon,
-    })
-    .from(busStops)
-    .where(
-      and(
-        eq(busStops.providerId, providerId),
-        eq(busStops.gtfsVersionId, versionId),
-        between(busStops.stopLat, lat - LAT_DELTA, lat + LAT_DELTA),
-        between(busStops.stopLon, lon - LON_DELTA, lon + LON_DELTA),
-        isNotNull(busStops.stopLat),
-        isNotNull(busStops.stopLon)
-      )
-    )
-
-  if (nearbyRaw.length === 0) return []
-
-  const nearbyStops = nearbyRaw
-    .map((s) => ({
-      ...s,
-      distanceM: haversineM(lat, lon, s.stopLat!, s.stopLon!),
-    }))
+  const nearbyStops = boxStops
+    .map((s) => ({ ...s, distanceM: haversineM(lat, lon, s.stopLat!, s.stopLon!) }))
     .filter((s) => s.distanceM <= 500)
-    .sort((a, b) => a.distanceM - b.distanceM)
 
-  if (nearbyStops.length === 0) return []
-
-  const toStops = await getDb()
-    .select({ stopId: busStops.stopId })
-    .from(busStops)
-    .where(
-      and(
-        eq(busStops.providerId, providerId),
-        eq(busStops.gtfsVersionId, versionId),
-        eq(busStops.stopName, toName)
-      )
-    )
-
-  if (toStops.length === 0) return []
-  const toIds = toStops.map((s) => s.stopId)
-
-  const stopNameToIds = new Map<string, string[]>()
-  for (const s of nearbyStops) {
-    const ids = stopNameToIds.get(s.stopName) ?? []
-    ids.push(s.stopId)
-    stopNameToIds.set(s.stopName, ids)
-  }
-
-  const fromSt = alias(busStopTimes, 'from_st')
-  const toSt = alias(busStopTimes, 'to_st')
-  const tripsAlias = alias(busTrips, 't')
-  const routesAlias = alias(busRoutes, 'r')
-
-  const allFromIds = nearbyStops.map((s) => s.stopId)
-
-  const rows = await getDb()
-    .select({
-      fromStopId: fromSt.stopId,
-      tripId: fromSt.tripId,
-      routeId: tripsAlias.routeId,
-      routeShortName: routesAlias.routeShortName,
-      headsign: tripsAlias.tripHeadsign,
-      depSec: fromSt.departureTimeSeconds,
-      arrSec: toSt.arrivalTimeSeconds,
-    })
-    .from(fromSt)
-    .innerJoin(
-      toSt,
-      and(
-        eq(fromSt.tripId, toSt.tripId),
-        eq(fromSt.providerId, toSt.providerId),
-        eq(fromSt.gtfsVersionId, toSt.gtfsVersionId),
-        lt(fromSt.stopSequence, toSt.stopSequence)
-      )
-    )
-    .innerJoin(
-      tripsAlias,
-      and(
-        eq(fromSt.tripId, tripsAlias.tripId),
-        eq(fromSt.providerId, tripsAlias.providerId),
-        eq(fromSt.gtfsVersionId, tripsAlias.gtfsVersionId)
-      )
-    )
-    .leftJoin(
-      routesAlias,
-      and(
-        eq(tripsAlias.routeId, routesAlias.routeId),
-        eq(tripsAlias.providerId, routesAlias.providerId),
-        eq(tripsAlias.gtfsVersionId, routesAlias.gtfsVersionId)
-      )
-    )
-    .where(
-      and(
-        eq(fromSt.providerId, providerId),
-        eq(fromSt.gtfsVersionId, versionId),
-        inArray(fromSt.stopId, allFromIds),
-        inArray(toSt.stopId, toIds),
-        inArray(tripsAlias.serviceId, serviceIds),
-        isNotNull(fromSt.departureTimeSeconds),
-        isNotNull(toSt.arrivalTimeSeconds)
-      )
-    )
-    .orderBy(fromSt.departureTimeSeconds)
+  const trips = await findDirectTrips({
+    providerId,
+    versionId,
+    calendar,
+    dateStr,
+    fromStops: nearbyStops,
+    toStopIds: toStops.map((s) => s.stopId),
+  })
 
   const providerDisplayName = providerIdToDisplayName(providerId)
+  const tripsByStopName = Map.groupBy(trips, (t) => t.fromStopName)
 
-  const stopIdToName = new Map(nearbyStops.map((s) => [s.stopId, s.stopName]))
-  const tripsByStopName = new Map<string, NearbyTrip[]>()
-
-  for (const r of rows) {
-    const stopName = stopIdToName.get(r.fromStopId)
-    if (!stopName) continue
-    const trips = tripsByStopName.get(stopName) ?? []
-    trips.push({
-      tripId: r.tripId,
-      routeId: r.routeShortName ?? r.routeId,
-      headsign: r.headsign,
-      departureTime: secondsToHHMM(r.depSec!),
-      arrivalTime: secondsToHHMM(r.arrSec!),
-      departureSeconds: r.depSec!,
-      arrivalSeconds: r.arrSec!,
-      providerId,
-      providerDisplayName,
-    })
-    tripsByStopName.set(stopName, trips)
+  return {
+    status: 'ok',
+    value: [...tripsByStopName].map(([stopName, stopTrips]) => ({
+      stopName,
+      // 同じ名前ののりばのうち、いちばん近いものまでの距離
+      distanceM: Math.round(Math.min(...nearbyStops.filter((s) => s.stopName === stopName).map((s) => s.distanceM))),
+      trips: stopTrips.map((t) => ({
+        tripId: t.tripId,
+        routeId: t.routeId,
+        headsign: t.headsign,
+        departureTime: secondsToHHMM(t.departureSeconds),
+        arrivalTime: secondsToHHMM(t.arrivalSeconds),
+        departureSeconds: t.departureSeconds,
+        arrivalSeconds: t.arrivalSeconds,
+        providerId,
+        providerDisplayName,
+      })),
+    })),
   }
-
-  const seen = new Set<string>()
-  const result: NearbyStop[] = []
-  for (const s of nearbyStops) {
-    if (seen.has(s.stopName)) continue
-    seen.add(s.stopName)
-    const trips = tripsByStopName.get(s.stopName)
-    if (!trips || trips.length === 0) continue
-    result.push({
-      stopName: s.stopName,
-      distanceM: Math.round(s.distanceM),
-      trips,
-    })
-  }
-
-  return result
 }
 
 export async function GET(req: NextRequest) {
@@ -231,18 +150,18 @@ export async function GET(req: NextRequest) {
     )
   }
 
-  const lat = parseFloat(latStr)
-  const lon = parseFloat(lonStr)
-  if (isNaN(lat) || isNaN(lon)) {
+  const lat = Number(latStr)
+  const lon = Number(lonStr)
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
     return NextResponse.json(
       { success: false, error: 'lat・lon は数値で指定してください' },
       { status: 400 }
     )
   }
 
-  if (!/^\d{8}$/.test(dateStr)) {
+  if (!isYYYYMMDD(dateStr)) {
     return NextResponse.json(
-      { success: false, error: 'date は YYYYMMDD 形式で指定してください' },
+      { success: false, error: 'date は YYYYMMDD 形式の実在する日付で指定してください' },
       { status: 400 }
     )
   }
@@ -274,6 +193,7 @@ export async function GET(req: NextRequest) {
 
   const data = Array.from(merged.values()).sort((a, b) => a.distanceM - b.distanceM)
 
-  const body: NearbyRouteResponse = { success: true, data, date: dateStr, missingProviders: outcome.missingProviders }
+  const { missingProviders, expiredProviders } = outcome
+  const body: NearbyRouteResponse = { success: true, data, date: dateStr, missingProviders, expiredProviders }
   return NextResponse.json(body)
 }

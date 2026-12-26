@@ -1,4 +1,4 @@
-import { and, eq, gte, lte } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import { gtfsVersions, gtfsCalendar, gtfsCalendarDates } from '../db/schema'
 import { isJpHoliday } from '../jp-holidays'
@@ -12,7 +12,7 @@ interface CacheEntry<T> {
 }
 
 const versionCache = new Map<string, CacheEntry<string>>()
-const serviceIdsCache = new Map<string, CacheEntry<string[]>>()
+const calendarCache = new Map<string, CacheEntry<ServiceCalendar>>()
 
 function pruneExpired<T>(cache: Map<string, CacheEntry<T>>): void {
   const now = Date.now()
@@ -51,72 +51,101 @@ function isHolidayDate(dateStr: string): boolean {
   return isJpHoliday(Number(dateStr.slice(0, 4)), Number(dateStr.slice(4, 6)), Number(dateStr.slice(6, 8)))
 }
 
+const SERVICE_ADDED = 1
+const SERVICE_REMOVED = 2
+
+type CalendarRow = Pick<typeof gtfsCalendar.$inferSelect, 'serviceId' | 'startDate' | 'endDate' | DowColumn>
+type CalendarException = Pick<typeof gtfsCalendarDates.$inferSelect, 'serviceId' | 'date' | 'exceptionType'>
+
+/** 1 つの版の運行カレンダー全体 */
+export interface ServiceCalendar {
+  providerId: string
+  calendars: CalendarRow[]
+  exceptions: CalendarException[]
+}
+
+/** 版の運行カレンダーをまとめて読む。版は取り込み後に変わらないのでキャッシュし、日付ごとの判定は DB を引かずに行う */
+export async function loadServiceCalendar(providerId: string, gtfsVersionId: string): Promise<ServiceCalendar> {
+  const now = Date.now()
+  const cached = calendarCache.get(gtfsVersionId)
+  if (cached && cached.expiresAt > now) return cached.value
+
+  const [calendars, exceptions] = await Promise.all([
+    getDb()
+      .select({
+        serviceId: gtfsCalendar.serviceId,
+        startDate: gtfsCalendar.startDate,
+        endDate: gtfsCalendar.endDate,
+        monday: gtfsCalendar.monday,
+        tuesday: gtfsCalendar.tuesday,
+        wednesday: gtfsCalendar.wednesday,
+        thursday: gtfsCalendar.thursday,
+        friday: gtfsCalendar.friday,
+        saturday: gtfsCalendar.saturday,
+        sunday: gtfsCalendar.sunday,
+      })
+      .from(gtfsCalendar)
+      .where(and(eq(gtfsCalendar.providerId, providerId), eq(gtfsCalendar.gtfsVersionId, gtfsVersionId))),
+    getDb()
+      .select({
+        serviceId: gtfsCalendarDates.serviceId,
+        date: gtfsCalendarDates.date,
+        exceptionType: gtfsCalendarDates.exceptionType,
+      })
+      .from(gtfsCalendarDates)
+      .where(and(eq(gtfsCalendarDates.providerId, providerId), eq(gtfsCalendarDates.gtfsVersionId, gtfsVersionId))),
+  ])
+
+  const value = { providerId, calendars, exceptions }
+  pruneExpired(calendarCache)
+  calendarCache.set(gtfsVersionId, { value, expiresAt: now + CACHE_TTL_MS })
+  return value
+}
+
+function latest(dates: string[]): string | null {
+  return dates.reduce<string | null>((max, d) => (max === null || d > max ? d : max), null)
+}
+
+/** 運行が定義されている最後の日。カレンダーが空なら null */
+export function lastServiceDate({ calendars, exceptions }: ServiceCalendar): string | null {
+  return latest([
+    ...calendars.map((c) => c.endDate),
+    ...exceptions.filter((e) => e.exceptionType === SERVICE_ADDED).map((e) => e.date),
+  ])
+}
+
+/** 祝日などの例外が収録されている最後の日。例外が無ければ null */
+export function lastExceptionDate({ exceptions }: ServiceCalendar): string | null {
+  return latest(exceptions.map((e) => e.date))
+}
+
+/** 版の期間が dateStr より前に終わっているか。期限切れを「運行が無い日」と区別するために使う（#136） */
+export function isCalendarExpired(calendar: ServiceCalendar, dateStr: string): boolean {
+  const last = lastServiceDate(calendar)
+  return last === null || last < dateStr
+}
+
 /**
  * 指定日付に有効な service_id 集合を解決する。
  * calendar_dates の例外（追加/削除）を calendar の曜日判定に重ねる。
  */
-export async function resolveServiceIds(
-  providerId: string,
-  gtfsVersionId: string,
-  dateStr: string // YYYYMMDD
-): Promise<string[]> {
-  const cacheKey = `${providerId}:${gtfsVersionId}:${dateStr}`
-  const now = Date.now()
-  const cached = serviceIdsCache.get(cacheKey)
-  if (cached && cached.expiresAt > now) return cached.value
-
-  // 祝日を例外で表さない事業者では、平日・土曜の祝日を日曜のダイヤとして扱う（祝日は休日ダイヤで走る）
-  const dowCol = isHolidayDate(dateStr) && !holidaysInCalendarDates(providerId)
-    ? 'sunday'
-    : getDowColumn(dateStr)
-
-  // 1. calendar から全 service_id を取得し、曜日カラムで JS 側フィルタ
-  const calRows = await getDb()
-    .select({
-      serviceId: gtfsCalendar.serviceId,
-      monday: gtfsCalendar.monday,
-      tuesday: gtfsCalendar.tuesday,
-      wednesday: gtfsCalendar.wednesday,
-      thursday: gtfsCalendar.thursday,
-      friday: gtfsCalendar.friday,
-      saturday: gtfsCalendar.saturday,
-      sunday: gtfsCalendar.sunday,
-    })
-    .from(gtfsCalendar)
-    .where(
-      and(
-        eq(gtfsCalendar.providerId, providerId),
-        eq(gtfsCalendar.gtfsVersionId, gtfsVersionId),
-        lte(gtfsCalendar.startDate, dateStr),
-        gte(gtfsCalendar.endDate, dateStr)
-      )
-    )
+export function resolveServiceIds(calendar: ServiceCalendar, dateStr: string): string[] {
+  // 祝日を例外で表さない事業者と、例外の収録が終わった後の祝日は、日曜のダイヤとして扱う。
+  // 後者を曜日どおりにすると、例外だけが先に切れた版で元日などが平日ダイヤになる
+  const exceptionsCover = holidaysInCalendarDates(calendar.providerId) && dateStr <= (lastExceptionDate(calendar) ?? '')
+  const dowCol = isHolidayDate(dateStr) && !exceptionsCover ? 'sunday' : getDowColumn(dateStr)
 
   const active = new Set(
-    calRows.filter((r) => r[dowCol] === 1).map((r) => r.serviceId)
+    calendar.calendars
+      .filter((c) => c.startDate <= dateStr && dateStr <= c.endDate && c[dowCol] === 1)
+      .map((c) => c.serviceId)
   )
-
-  // 2. calendar_dates で当日の例外を適用
-  const exRows = await getDb()
-    .select({ serviceId: gtfsCalendarDates.serviceId, exceptionType: gtfsCalendarDates.exceptionType })
-    .from(gtfsCalendarDates)
-    .where(
-      and(
-        eq(gtfsCalendarDates.providerId, providerId),
-        eq(gtfsCalendarDates.gtfsVersionId, gtfsVersionId),
-        eq(gtfsCalendarDates.date, dateStr)
-      )
-    )
-
-  for (const ex of exRows) {
-    if (ex.exceptionType === 1) active.add(ex.serviceId)    // 追加
-    if (ex.exceptionType === 2) active.delete(ex.serviceId) // 削除
+  for (const ex of calendar.exceptions) {
+    if (ex.date !== dateStr) continue
+    if (ex.exceptionType === SERVICE_ADDED) active.add(ex.serviceId)
+    if (ex.exceptionType === SERVICE_REMOVED) active.delete(ex.serviceId)
   }
-
-  const value = Array.from(active)
-  pruneExpired(serviceIdsCache)
-  serviceIdsCache.set(cacheKey, { value, expiresAt: now + CACHE_TTL_MS })
-  return value
+  return Array.from(active)
 }
 
 type DowColumn = 'monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday' | 'saturday' | 'sunday'

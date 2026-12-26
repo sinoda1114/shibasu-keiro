@@ -1,7 +1,7 @@
 export const dynamic = 'force-dynamic'
 
 import { NextRequest, NextResponse } from 'next/server'
-import { and, eq, like, sql, inArray } from 'drizzle-orm'
+import { and, eq, sql, inArray } from 'drizzle-orm'
 import { getDb } from '@/lib/db/client'
 import { busStops, gtfsVersions } from '@/lib/db/schema'
 import { getAreaConfig } from '@/lib/providers/providers'
@@ -10,10 +10,15 @@ export interface StopSearchResult {
   stopName: string
 }
 
+// 入力の % と _ を LIKE のワイルドカードではなく文字として扱う
+function escapeLike(value: string): string {
+  return value.replace(/[\\%_]/g, '\\$&')
+}
+
 export async function GET(req: NextRequest) {
   const { searchParams } = req.nextUrl
   const q = searchParams.get('q')?.trim()
-  const areaId = searchParams.get('area') ?? searchParams.get('provider') ?? 'nagoya'
+  const areaId = searchParams.get('area') ?? 'nagoya'
 
   if (!q || q.length < 1) {
     return NextResponse.json({ success: true, data: [] })
@@ -34,12 +39,12 @@ export async function GET(req: NextRequest) {
     .where(
       and(
         inArray(busStops.providerId, providerIds),
-        like(busStops.stopName, `%${q}%`)
+        sql`${busStops.stopName} LIKE ${`%${escapeLike(q)}%`} ESCAPE '\\'`
       )
     )
     .groupBy(busStops.stopName)
     .orderBy(
-      sql`CASE WHEN ${busStops.stopName} LIKE ${q + '%'} THEN 0 ELSE 1 END`,
+      sql`CASE WHEN ${busStops.stopName} LIKE ${escapeLike(q) + '%'} ESCAPE '\\' THEN 0 ELSE 1 END`,
       sql`length(${busStops.stopName})`,
       busStops.stopName
     )

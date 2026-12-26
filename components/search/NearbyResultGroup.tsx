@@ -8,6 +8,7 @@ import type { NearbyTrip } from '@/app/api/routes/nearby/route'
 interface NearbyResultGroupProps {
   stopName: string
   distanceM: number
+  /** 検索条件の時刻で絞り込み済みの便 */
   trips: NearbyTrip[]
   toStopName: string
   date: string
@@ -36,12 +37,7 @@ export function NearbyResultGroup({
   currentSeconds,
 }: NearbyResultGroupProps) {
   const walk = walkMinutes(distanceM)
-  const futureTrips = currentSeconds !== null
-    ? trips.filter(t => t.departureSeconds >= currentSeconds)
-    : trips
-  const [nextBus, ...rest] = futureTrips.slice(0, 5)
-
-  if (!nextBus) return null
+  const [nextBus, ...rest] = trips.slice(0, 5)
 
   return (
     <Stack gap="xs">
@@ -70,13 +66,14 @@ export function NearbyResultGroup({
               fromStopName={stopName}
               toStopName={toStopName}
               date={date}
+              departureSeconds={nextBus.departureSeconds}
               provider={nextBus.providerId}
               providerDisplayName={nextBus.providerDisplayName}
             />
           )}
           {rest.map((bus) => (
             <SearchResultCard
-              key={bus.tripId}
+              key={`${bus.tripId}-${bus.departureSeconds}`}
               routeShortName={bus.routeId}
               headsign={bus.headsign ?? ''}
               departureTime={bus.departureTime}
@@ -87,6 +84,7 @@ export function NearbyResultGroup({
               fromStopName={stopName}
               toStopName={toStopName}
               date={date}
+              departureSeconds={bus.departureSeconds}
               provider={bus.providerId}
               providerDisplayName={bus.providerDisplayName}
             />

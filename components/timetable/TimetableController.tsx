@@ -12,7 +12,6 @@ import {
   getJstDayType,
   getJstTime,
   getServiceDate,
-  msUntilNextJstDate,
   type DayType,
 } from '@/lib/jst'
 
@@ -68,39 +67,52 @@ function fetchReducer(state: FetchState, action: FetchAction): FetchState {
   }
 }
 
-function readClock(now: Date): { today: string; dayType: DayType; time: { hour: number; minute: number } } {
+const MINUTE_MS = 60 * 1000
+// この時刻までは、前日の運行日の深夜便（24 時以降の便）がまだ走っている
+const LATE_NIGHT_END_HOUR = 4
+
+interface Clock {
+  today: string
+  dayType: DayType
+  time: { hour: number; minute: number }
+}
+
+function readClock(now: Date): Clock {
   return { today: formatJstYYYYMMDD(now), dayType: getJstDayType(now), time: getJstTime(now) }
+}
+
+function isSameMinute(a: Clock, b: Clock): boolean {
+  return a.today === b.today && a.time.hour === b.time.hour && a.time.minute === b.time.minute
 }
 
 export function TimetableController({ stopName, provider, initialHeadsign }: TimetableControllerProps) {
   const isHydrated = useIsHydrated()
-  // 今日（JST）と、今日の曜日区分・現在時刻。日付をまたいだら 3 つをまとめて更新する。
-  // today は描画には使わず、日付が変わったら下の取得をやり直すきっかけにする
+  // 今日（JST）と、今日の曜日区分・現在時刻。1 分ごとに 3 つをまとめて更新する
   const [clock, setClock] = useState(() => readClock(new Date()))
   // 利用者が選んだ区分。選んでいなければ今日の区分に従い、日付をまたいだら選び直す
   const [chosenDayType, setChosenDayType] = useState<DayType | null>(null)
   const dayType = chosenDayType ?? clock.dayType
   const currentTime = clock.time
+  // 今日の時刻表を 0 時過ぎに見ているときは、前日の深夜便も出す
+  const withLateNight = dayType === clock.dayType && currentTime.hour < LATE_NIGHT_END_HOUR
   const [{ date, loading, error, directions, directionIndex }, dispatch] = useReducer(
     fetchReducer,
     initialFetchState,
   )
 
-  // ページを開いたまま日付をまたいだら、今日を更新して翌日の日付で引き直す。
-  // 0 時のタイマーに加え、バックグラウンドでタイマーが止まる端末のためにタブが再び表示されたときも確かめる。
-  // 同じ日付なら state を変えないので、二重に取得しない
+  // ページを開いたままでも次の便の強調を今の時刻に合わせ、日付をまたいだら翌日の日付で引き直す。
+  // タイマーに加え、バックグラウンドでタイマーが止まる端末のためにタブが再び表示されたときも確かめる
   useEffect(() => {
     const sync = () => {
-      const now = new Date()
-      setClock((prev) => (prev.today === formatJstYYYYMMDD(now) ? prev : readClock(now)))
+      const next = readClock(new Date())
+      setClock((prev) => (isSameMinute(prev, next) ? prev : next))
     }
-    // 0 時の直前に発火して日付が変わっていなくても、残りの時間で張り直す
     let timer: ReturnType<typeof setTimeout>
     const schedule = () => {
       timer = setTimeout(() => {
         sync()
         schedule()
-      }, msUntilNextJstDate())
+      }, MINUTE_MS - (Date.now() % MINUTE_MS))
     }
     schedule()
     const onVisibilityChange = () => {
@@ -122,6 +134,7 @@ export function TimetableController({ stopName, provider, initialHeadsign }: Tim
     // 区分を切り替えたら前の要求は中断し、遅れて届いた応答で今の日付の表示を上書きしない
     const controller = new AbortController()
     const params = new URLSearchParams({ stopName, date: serviceDate, provider })
+    if (withLateNight) params.set('lateNight', '1')
     fetch(`/api/timetable?${params}`, { signal: controller.signal })
       .then((r) => r.json())
       .then((json: { success: boolean; error?: string; data: TimetableDirection[] }) => {
@@ -139,7 +152,7 @@ export function TimetableController({ stopName, provider, initialHeadsign }: Tim
       })
     return () => controller.abort()
     // clock.today は日付をまたいだら getServiceDate を計算し直すためだけに依存に入れる
-  }, [stopName, dayType, provider, clock.today])
+  }, [stopName, dayType, provider, clock.today, withLateNight, initialHeadsign])
 
   const selectedDirection = directions[Number(directionIndex)] ?? directions[0]
   const directionOptions = directions.map((d, i) => ({ label: d.headsign, value: String(i) }))
@@ -162,7 +175,7 @@ export function TimetableController({ stopName, provider, initialHeadsign }: Tim
 
       {dateLabel && (
         <Text size="sm" c="dimmed" ta="center">
-          {dateLabel}の運行
+          {dateLabel}の運行{withLateNight && '（前日の深夜便を含む）'}
         </Text>
       )}
 

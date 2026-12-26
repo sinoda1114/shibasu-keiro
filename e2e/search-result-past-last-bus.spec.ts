@@ -13,6 +13,12 @@ const MOCK_TRIP = {
 }
 
 test.describe('終バスを過ぎた場合のUX', () => {
+  // PWA の Service Worker に fetch を取られると page.route のモックが効かないので止める
+  test.use({ serviceWorkers: 'block' })
+
+  // 平日の終バス後に開いた状況にする（別の日の検索では「本日の運行は終了」と書かない）
+  test.beforeEach(({ page }) => page.clock.setFixedTime(new Date('2026-10-13T23:59:00+09:00')))
+
   test('「本日の運行は終了しました」が表示される', async ({ page }) => {
     await page.route('/api/routes/direct*', (route) =>
       route.fulfill({ json: { success: true, data: [MOCK_TRIP] } })

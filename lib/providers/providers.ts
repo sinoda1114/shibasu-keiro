@@ -55,13 +55,10 @@ export function getAreaConfig(areaId: string): AreaConfig {
   return AREA_CONFIGS.find((a) => a.id === areaId) ?? AREA_CONFIGS[0]
 }
 
-export function providerIdToAreaId(providerId: string): AreaId {
-  const area = AREA_CONFIGS.find((a) => a.providerIds.includes(providerId))
-  return area?.id ?? 'nagoya'
-}
-
 export function providerIdToDisplayName(providerId: string): string {
   return PROVIDER_CONFIGS.find((p) => p.id === providerId)?.displayName ?? providerId
 }
 
-export const DEFAULT_PROVIDER_ID = PROVIDERS.NAGOYA_CITY_BUS
+export function displayNameToProviderId(displayName: string): string | undefined {
+  return PROVIDER_CONFIGS.find((p) => p.displayName === displayName)?.id
+}
