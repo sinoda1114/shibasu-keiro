@@ -49,6 +49,7 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
+        id: install
         run: pnpm install --frozen-lockfile
 
       - name: Run GTFS update (名古屋市バス)
@@ -60,7 +61,8 @@ jobs:
         run: pnpm tsx scripts/gtfs/index.ts
 
       - name: Run GTFS update (横浜市バス)
-        if: env.YOKOHAMA_GTFS_URL != ''
+        # 前の事業者の取込が失敗しても、残りの事業者は更新する（ジョブは失敗のまま終わる）
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && env.YOKOHAMA_GTFS_URL != '' }}
         env:
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
@@ -68,8 +70,16 @@ jobs:
         run: pnpm tsx scripts/gtfs/index.ts
 
       - name: Run ODPT import (相鉄バス)
-        if: env.YOKOHAMA_GTFS_URL != ''
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && env.YOKOHAMA_GTFS_URL != '' }}
         env:
           TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
           TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
         run: pnpm tsx scripts/odpt/index.ts
+
+      # 読み取りだけ。有効な版の期限が近ければ失敗させて、切れる前に気付けるようにする
+      - name: Check GTFS expiry
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        env:
+          TURSO_DATABASE_URL: ${{ secrets.TURSO_DATABASE_URL }}
+          TURSO_AUTH_TOKEN: ${{ secrets.TURSO_AUTH_TOKEN }}
+        run: pnpm tsx scripts/check-expiry.ts

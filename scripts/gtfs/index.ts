@@ -6,7 +6,7 @@ import { importGtfs, type GtfsProviderConfig } from './import'
 import { validateImport } from './validate'
 import { activateVersion } from './activate'
 import { cleanupOldVersions } from './cleanup'
-import { feedStartDate } from './effective'
+import { decideImport, feedPeriod } from './effective'
 import { formatJstYYYYMMDD } from '../../lib/jst'
 
 const PROVIDER_CONFIGS: Record<string, { gtfsUrlEnv: string; displayName: string; areaName: string }> = {
@@ -60,10 +60,10 @@ async function main(): Promise<void> {
     await downloadAndExtract(downloadUrl, tmpDir)
 
     // 改正日前に切り替えると当日の便が消えるので、運行開始日まで取込を見送る（毎日の定期実行で当日に拾う）
-    const startDate = feedStartDate(tmpDir)
+    const period = feedPeriod(tmpDir)
     const today = formatJstYYYYMMDD()
-    if (startDate && startDate > today) {
-      console.log(`New feed starts on ${startDate} (today ${today}). Keeping the current version until then.`)
+    if (decideImport(period, today) === 'wait') {
+      console.log(`New feed starts on ${period?.start} (today ${today}). Keeping the current version until then.`)
       return
     }
 

@@ -12,6 +12,7 @@ import {
   gtfsCalendar,
   gtfsCalendarDates,
 } from '../../lib/db/schema'
+import { batchInsert } from './batch-insert'
 import { generateId, gtfsTimeToSeconds } from './utils'
 import {
   parseGtfsFile,
@@ -23,49 +24,11 @@ import {
   type GtfsCalendarDate,
 } from './parse'
 
-const BATCH_SIZE = 500
-
 export interface GtfsProviderConfig {
   providerId: string
   displayName: string
   areaName: string
   sourceUrl: string
-}
-
-/**
- * バッチINSERTヘルパー
- */
-async function sleep(ms: number) {
-  return new Promise(resolve => setTimeout(resolve, ms))
-}
-
-async function batchInsert<T extends object>(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  table: any,
-  rows: T[],
-  batchSize = BATCH_SIZE
-): Promise<void> {
-  for (let i = 0; i < rows.length; i += batchSize) {
-    const batch = rows.slice(i, i + batchSize)
-    // 502/サーバーエラー時は指数バックオフでリトライ（最大5回）
-    let lastErr: unknown
-    for (let attempt = 0; attempt < 5; attempt++) {
-      try {
-        await getDb().insert(table).values(batch)
-        lastErr = null
-        break
-      } catch (err) {
-        lastErr = err
-        const waitMs = 2000 * 2 ** attempt
-        process.stdout.write(`\n  [retry ${attempt + 1}/5] wait ${waitMs}ms...`)
-        await sleep(waitMs)
-      }
-    }
-    if (lastErr) throw lastErr
-    if (i % 5000 === 0 && i > 0) process.stdout.write('.')
-    // 大量書込時に Turso を休ませる（500行ごとに小休止）
-    if (i > 0 && i % (batchSize * 10) === 0) await sleep(300)
-  }
 }
 
 /**

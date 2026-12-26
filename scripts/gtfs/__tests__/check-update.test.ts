@@ -70,6 +70,18 @@ describe('resolveOdptUrl', () => {
     expect(result?.date).toMatch(/^\d{8}$/)
   })
 
+  it('月は JST で数え、無ければ前の月（年をまたいでも）へさかのぼること', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-31T17:00:00Z')) // JST では 2027-01-01 02:00（定期実行の時刻）
+    vi.mocked(fetch).mockResolvedValue({ status: 404, headers: new Headers() } as unknown as Response)
+
+    await resolveOdptUrl('https://api.odpt.org/api/v4/files/odpt/YokohamaMunicipal/Bus.zip?acl:consumerKey=x')
+    vi.useRealTimers()
+
+    const dates = vi.mocked(fetch).mock.calls.map(([url]) => new URL(String(url)).searchParams.get('date'))
+    expect(dates.slice(0, 3)).toEqual(['20270101', '20261201', '20261101'])
+  })
+
   const TOKEN_URL = 'https://api.odpt.org/api/v4/files/odpt/YokohamaMunicipal/Bus.zip?acl:consumerKey=SECRET_TEST_TOKEN'
 
   it('どの月も 403 なら、キーが原因と分かる文言で止まり、キーの値は含めないこと（CI では GitHub の Secret を案内）', async () => {

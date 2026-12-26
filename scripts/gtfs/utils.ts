@@ -1,6 +1,4 @@
-/**
- * GTFS共通ユーティリティ
- */
+import { formatJstYYYYMMDD } from '../../lib/jst'
 
 /**
  * GTFS時刻文字列 "25:30:00" → 秒数 91800
@@ -8,23 +6,6 @@
 export function gtfsTimeToSeconds(time: string): number {
   const [h, m, s] = time.split(':').map(Number)
   return h * 3600 + m * 60 + s
-}
-
-/**
- * 秒数 → "HH:MM" 表示 (25:30:00 → "01:30"の翌日表示)
- */
-export function secondsToHHMM(seconds: number): string {
-  const h = Math.floor(seconds / 3600) % 24
-  const m = Math.floor((seconds % 3600) / 60)
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
-}
-
-/**
- * 現在時刻を0時起点秒数に変換
- */
-export function nowToSeconds(): number {
-  const now = new Date()
-  return now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds()
 }
 
 /**
@@ -76,14 +57,16 @@ export async function resolveOdptUrl(
   const token = parsed.searchParams.get('acl:consumerKey') ?? ''
   const baseUrl = `${parsed.origin}${parsed.pathname}`
 
-  const now = new Date()
+  // 月初の取り込みで前月のファイルを取りに行かないよう、JST の月で数える
+  const today = formatJstYYYYMMDD()
+  const year = Number(today.slice(0, 4))
+  const month = Number(today.slice(4, 6))
   // その月のファイルが無いときも 403 が返りうるので、さかのぼりは最後まで続ける。
   // ODPT の Files API（GTFS の ZIP）を使うのは横浜市営バスだけで、URL は YOKOHAMA_GTFS_URL から来る
   const keyLocation = odptKeyLocation('YOKOHAMA_GTFS_URL')
   let forbiddenMonths = 0
   for (let i = 0; i < MONTHS_TO_TRY; i++) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1)
-    const date = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}01`
+    const date = new Date(Date.UTC(year, month - 1 - i, 1)).toISOString().slice(0, 10).replaceAll('-', '')
     const tryUrl = `${baseUrl}?date=${date}&acl:consumerKey=${token}`
 
     const r = await fetch(tryUrl, { redirect: 'manual' })

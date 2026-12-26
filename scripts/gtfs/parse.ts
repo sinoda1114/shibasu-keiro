@@ -72,10 +72,3 @@ export interface GtfsCalendarDate extends Record<string, string> {
   date: string
   exception_type: string
 }
-
-export interface GtfsAgency extends Record<string, string> {
-  agency_id: string
-  agency_name: string
-  agency_url: string
-  agency_timezone: string
-}
