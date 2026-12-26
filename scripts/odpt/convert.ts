@@ -122,7 +122,11 @@ export function convertOdpt(
   return feed
 }
 
-/** 取り込む内容から作る版の識別子。ODPT の更新日は時刻表だけの更新を示さないことがあるので、中身で比べる */
-export function feedHash(feed: OdptFeed): string {
-  return `odpt:sotetsu:sha256:${createHash('sha256').update(JSON.stringify(feed)).digest('hex')}`
+/**
+ * 取り込む行から作る版の識別子。ODPT の更新日は時刻表だけの更新を示さないことがあるので、中身で比べる。
+ * ODPT は有効期間を持たず、endDate はこちらで決める。中身が同じまま期限が切れないよう、endDate が延びたら別の版とする
+ */
+export function feedHash({ stops, routes, services, trips, stopTimes }: OdptFeed, endDate: string): string {
+  const rows = JSON.stringify({ endDate, stops, routes, services, trips, stopTimes })
+  return `odpt:sotetsu:sha256:${createHash('sha256').update(rows).digest('hex')}`
 }

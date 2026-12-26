@@ -20,6 +20,10 @@ const DISPLAY_NAME = '相鉄バス'
 const AREA_NAME = '横浜市'
 const SOURCE_URL = 'https://ckan.odpt.org/organization/sotetsu_bus'
 
+function calendarEndDate(): string {
+  return `${new Date().getFullYear() + 2}1231`
+}
+
 /** ODPT の全データを読み、取り込める形にする。DB には書き込まない */
 export async function fetchOdptFeed(consumerKey: string): Promise<OdptFeed> {
   const [poles, patterns] = await Promise.all([fetchBusstopPoles(consumerKey), fetchBusroutePatterns(consumerKey)])
@@ -35,7 +39,7 @@ export async function fetchOdptFeed(consumerKey: string): Promise<OdptFeed> {
 }
 
 export async function checkOdptUpdate(feed: OdptFeed): Promise<{ hasUpdate: boolean; sourceHash: string }> {
-  const newHash = feedHash(feed)
+  const newHash = feedHash(feed, calendarEndDate())
 
   const latest = await getDb()
     .select({ sourceHash: gtfsVersions.sourceHash })
@@ -111,7 +115,7 @@ export async function importOdpt(feed: OdptFeed, sourceHash: string): Promise<st
     console.log(`  ✓ ${feed.stopTimes.length} stop_times`)
 
     const startDate = now.split('T')[0].replace(/-/g, '')
-    const endDate = `${new Date().getFullYear() + 2}1231`
+    const endDate = calendarEndDate()
     await batchInsert(gtfsCalendar, feed.services.map((row) => ({ id: generateId(), ...base, ...row, startDate, endDate })))
     console.log(`  ✓ ${feed.services.length} calendar entries`)
 

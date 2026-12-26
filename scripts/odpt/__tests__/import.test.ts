@@ -49,11 +49,14 @@ describe('convertOdpt', () => {
     expect(feed.skippedCalendars).toEqual({ 'odpt.Calendar:Specific.X': 1 })
   })
 
-  it('識別子は、応答の並び順では変わらず、時刻が 1 つでも変われば変わること', () => {
+  it('識別子は、並び順や取り込まない便では変わらず、時刻か有効期間が変われば変わること', () => {
+    const END = '20281231'
     const [a, b] = [timetable('a', 'Weekday', ['08:00', '08:20']), timetable('b', 'Weekday', ['09:00', '09:20'])]
-    const hash = feedHash(convertOdpt(POLES, PATTERNS, [a, b]))
-    expect(feedHash(convertOdpt(POLES.toReversed(), PATTERNS, [b, a]))).toBe(hash)
-    expect(feedHash(convertOdpt(POLES, PATTERNS, [a, timetable('b', 'Weekday', ['09:00', '09:21'])]))).not.toBe(hash)
+    const hash = feedHash(convertOdpt(POLES, PATTERNS, [a, b]), END)
+    expect(feedHash(convertOdpt(POLES.toReversed(), PATTERNS, [b, a]), END)).toBe(hash)
+    expect(feedHash(convertOdpt(POLES, PATTERNS, [a, b, timetable('c', 'Specific.X', ['10:00'])]), END)).toBe(hash)
+    expect(feedHash(convertOdpt(POLES, PATTERNS, [a, b]), '20291231')).not.toBe(hash)
+    expect(feedHash(convertOdpt(POLES, PATTERNS, [a, timetable('b', 'Weekday', ['09:00', '09:21'])]), END)).not.toBe(hash)
   })
 })
 
