@@ -10,6 +10,7 @@ import {
   busStopTimes,
   gtfsCalendar,
 } from '../../lib/db/schema'
+import { batchInsert } from '../gtfs/batch-insert'
 import { generateId } from '../gtfs/utils'
 import { fetchBusstopPoles, fetchBusroutePatterns, fetchBusTimetables, fetchLatestDcDate } from './fetch'
 import type { OdptBusTimetable } from './types'
@@ -19,43 +20,11 @@ const DISPLAY_NAME = '相鉄バス'
 const AREA_NAME = '横浜市'
 const SOURCE_URL = 'https://ckan.odpt.org/organization/sotetsu_bus'
 
-const BATCH_SIZE = 500
-
 // ODPT calendar → DB service_id
 const CALENDAR_MAP: Record<string, string> = {
   'odpt.Calendar:Weekday': 'weekday',
   'odpt.Calendar:Saturday': 'saturday',
   'odpt.Calendar:Holiday': 'holiday',
-}
-
-async function sleep(ms: number) {
-  return new Promise((r) => setTimeout(r, ms))
-}
-
-async function batchInsert<T extends object>(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  table: any,
-  rows: T[],
-  batchSize = BATCH_SIZE
-): Promise<void> {
-  for (let i = 0; i < rows.length; i += batchSize) {
-    const batch = rows.slice(i, i + batchSize)
-    let lastErr: unknown
-    for (let attempt = 0; attempt < 5; attempt++) {
-      try {
-        await getDb().insert(table).values(batch)
-        lastErr = null
-        break
-      } catch (err) {
-        lastErr = err
-        const waitMs = 2000 * 2 ** attempt
-        process.stdout.write(`\n  [retry ${attempt + 1}/5] wait ${waitMs}ms...`)
-        await sleep(waitMs)
-      }
-    }
-    if (lastErr) throw lastErr
-    if (i > 0 && i % (batchSize * 10) === 0) await sleep(300)
-  }
 }
 
 function odptTimeToSeconds(hhmm: string): number {

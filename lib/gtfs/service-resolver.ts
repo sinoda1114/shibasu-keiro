@@ -106,12 +106,13 @@ function latest(dates: string[]): string | null {
   return dates.reduce<string | null>((max, d) => (max === null || d > max ? d : max), null)
 }
 
-/** 運行が定義されている最後の日。カレンダーが空なら null */
+/**
+ * 通常の運行が定義されている最後の日。カレンダーが空なら null。
+ * 通常ダイヤが終わった後の単発の臨時便（例外の追加日）は数えない。日付の列挙だけで運行を表す版では、追加日が通常の運行になる
+ */
 export function lastServiceDate({ calendars, exceptions }: ServiceCalendar): string | null {
-  return latest([
-    ...calendars.map((c) => c.endDate),
-    ...exceptions.filter((e) => e.exceptionType === SERVICE_ADDED).map((e) => e.date),
-  ])
+  return latest(calendars.map((c) => c.endDate))
+    ?? latest(exceptions.filter((e) => e.exceptionType === SERVICE_ADDED).map((e) => e.date))
 }
 
 /** 祝日などの例外が収録されている最後の日。例外が無ければ null */
