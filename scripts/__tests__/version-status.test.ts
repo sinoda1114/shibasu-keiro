@@ -40,6 +40,8 @@ beforeAll(async () => {
   ])
   await db.insert(gtfsCalendarDates).values([
     { id: 'd0', providerId: 'nagoya_city_bus', gtfsVersionId: 'n1', serviceId: 'S', date: '20270104', exceptionType: 2 },
+    // 通常ダイヤが終わった後の臨時便は、期限を延ばさない
+    { id: 'd2', providerId: 'nagoya_city_bus', gtfsVersionId: 'n1', serviceId: 'S', date: '20270331', exceptionType: 1 },
     { id: 'd1', providerId: 'yokohama_city_bus', gtfsVersionId: 'y1', serviceId: 'S', date: '20261231', exceptionType: 2 },
   ])
 })

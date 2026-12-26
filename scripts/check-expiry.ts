@@ -1,9 +1,13 @@
 import { formatJstYYYYMMDD } from '../lib/jst'
-import { PROVIDER_CONFIGS } from '../lib/providers/providers'
+import { PROVIDER_CONFIGS, PROVIDERS } from '../lib/providers/providers'
 import { checkExpiry } from './expiry'
 
 async function main() {
-  const { errors, warnings } = await checkExpiry(PROVIDER_CONFIGS, formatJstYYYYMMDD())
+  // gtfs-update.yml は YOKOHAMA_GTFS_URL が無ければ横浜と相鉄を取り込まないので、確認する対象もそろえる
+  const imported = process.env.YOKOHAMA_GTFS_URL
+    ? PROVIDER_CONFIGS
+    : PROVIDER_CONFIGS.filter((p) => p.id === PROVIDERS.NAGOYA_CITY_BUS)
+  const { errors, warnings } = await checkExpiry(imported, formatJstYYYYMMDD())
   // GitHub Actions の注釈として実行結果の画面に出す
   for (const message of warnings) console.log(`::warning::${message}`)
   for (const message of errors) console.log(`::error::${message}`)

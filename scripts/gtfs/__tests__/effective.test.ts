@@ -34,6 +34,17 @@ describe('feedPeriod', () => {
     expect(feedPeriod(dir)).toEqual({ start: '20270320', end: '20280430' })
   })
 
+  it('期間の終わりは通常ダイヤの最後の日にし、その後の単発の臨時便で延ばさないこと', () => {
+    writeFileSync(path.join(dir, 'calendar.txt'), `${CALENDAR_HEADER}\nweekday,1,1,1,1,1,0,0,20270327,20280430\n`)
+    writeFileSync(path.join(dir, 'calendar_dates.txt'), 'service_id,date,exception_type\nweekday,20280531,1\n')
+    expect(feedPeriod(dir)?.end).toBe('20280430')
+  })
+
+  it('日付の列挙だけで運行を表すフィードは、最後の追加日を終わりにすること', () => {
+    writeFileSync(path.join(dir, 'calendar_dates.txt'), 'service_id,date,exception_type\nS,20270327,1\nS,20270930,1\n')
+    expect(feedPeriod(dir)).toEqual({ start: '20270327', end: '20270930' })
+  })
+
   it('運行カレンダーが無ければ null を返すこと', () => {
     expect(feedPeriod(dir)).toBeNull()
   })

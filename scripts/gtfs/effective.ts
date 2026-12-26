@@ -3,7 +3,8 @@ import { parseGtfsFile, type GtfsCalendar, type GtfsCalendarDate } from './parse
 const SERVICE_ADDED = '1'
 
 /**
- * フィードで最初と最後に運行がある日（YYYYMMDD）を返す。運行カレンダーが無ければ null。
+ * フィードの運行の期間（YYYYMMDD）を返す。運行カレンダーが無ければ null。
+ * 終わりは通常ダイヤの最後の日で、その後の単発の臨時便は数えない（lib/gtfs/service-resolver の lastServiceDate と同じ）。
  *
  * 改正版のフィードは改正日以降の運行しか持たないことがある。
  * 改正日前に有効化すると当日の便が消えるので、取込の可否をこの期間で決める。
@@ -14,7 +15,7 @@ export function feedPeriod(dir: string): { start: string; end: string } | null {
     .filter((d) => d.exception_type === SERVICE_ADDED)
     .map((d) => d.date)
   const starts = [...calendars.map((c) => c.start_date), ...added].filter(Boolean).sort()
-  const ends = [...calendars.map((c) => c.end_date), ...added].filter(Boolean).sort()
+  const ends = (calendars.length > 0 ? calendars.map((c) => c.end_date) : added).filter(Boolean).sort()
   if (starts.length === 0 || ends.length === 0) return null
   return { start: starts[0], end: ends[ends.length - 1] }
 }
