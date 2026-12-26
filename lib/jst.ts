@@ -26,12 +26,6 @@ export function getJstDayType(now: Date = new Date()): DayType {
   return 'weekday'
 }
 
-/** JST のその日の経過秒（0 時からの秒数） */
-export function getJstSecondsOfDay(now: Date = new Date()): number {
-  const jst = toJst(now)
-  return jst.getUTCHours() * 3600 + jst.getUTCMinutes() * 60 + jst.getUTCSeconds()
-}
-
 export function getJstTime(now: Date = new Date()): { hour: number; minute: number } {
   const jst = toJst(now)
   return { hour: jst.getUTCHours(), minute: jst.getUTCMinutes() }
@@ -54,6 +48,18 @@ export function isYYYYMMDD(value: unknown): value is string {
   return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d
 }
 
+/** YYYYMMDD の前日 */
+export function previousDate(dateStr: string): string {
+  const day = new Date(Date.UTC(Number(dateStr.slice(0, 4)), Number(dateStr.slice(4, 6)) - 1, Number(dateStr.slice(6, 8)) - 1))
+  return day.toISOString().slice(0, 10).replaceAll('-', '')
+}
+
+/** dateStr（JST）の 0 時から今までの秒数。まだその日になっていなければ負 */
+export function getSecondsSinceJstDate(dateStr: string, now: Date = new Date()): number {
+  const midnight = Date.UTC(Number(dateStr.slice(0, 4)), Number(dateStr.slice(4, 6)) - 1, Number(dateStr.slice(6, 8)))
+  return Math.floor((toJst(now).getTime() - midnight) / 1000)
+}
+
 const WEEKDAY_LABELS = ['日', '月', '火', '水', '木', '金', '土']
 
 /** YYYYMMDD を画面に出す「10/13（火）」の形にする。祝日は「10/12（月・祝）」 */
@@ -66,11 +72,6 @@ export function formatServiceDateLabel(dateStr: string): string {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
-
-/** 次の JST 0 時（運行日が変わる時刻）までのミリ秒 */
-export function msUntilNextJstDate(now: Date = new Date()): number {
-  return DAY_MS - (toJst(now).getTime() % DAY_MS)
-}
 
 /**
  * 曜日区分から検索に使う日付を JST の YYYYMMDD で返す。検索はこの日付で運行日を引く。

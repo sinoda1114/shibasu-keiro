@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { formatJstYYYYMMDD, getJstDayType, getJstSecondsOfDay, getJstTime, formatServiceDateLabel, getServiceDate, msUntilNextJstDate, isDayType, isYYYYMMDD } from '../jst'
+import { formatJstYYYYMMDD, getJstDayType, getSecondsSinceJstDate, getJstTime, formatServiceDateLabel, getServiceDate, previousDate, isDayType, isYYYYMMDD } from '../jst'
 
 describe('getJstDayType', () => {
   it('UTC では金曜でも JST で土曜なら saturday', () => {
@@ -71,10 +71,22 @@ describe('getServiceDate（曜日区分から検索に使う日付を選ぶ）',
   })
 })
 
-describe('getJstSecondsOfDay', () => {
-  it('JST のその日の経過秒を返す（UTC では前日でも JST の日付で数える）', () => {
-    expect(getJstSecondsOfDay(new Date('2026-10-11T15:30:15Z'))).toBe(30 * 60 + 15)
-    expect(getJstSecondsOfDay(new Date('2026-10-12T01:05:00Z'))).toBe(10 * 3600 + 5 * 60)
+describe('getSecondsSinceJstDate', () => {
+  it('その日の JST 0 時からの秒数を返し、日付をまたいでも数え続ける', () => {
+    expect(getSecondsSinceJstDate('20261012', new Date('2026-10-12T01:05:00Z'))).toBe(10 * 3600 + 5 * 60)
+    expect(getSecondsSinceJstDate('20261012', new Date('2026-10-12T15:30:00Z'))).toBe(24.5 * 3600)
+  })
+
+  it('まだその日になっていなければ負の値を返す', () => {
+    expect(getSecondsSinceJstDate('20261013', new Date('2026-10-12T14:00:00Z'))).toBe(-3600)
+  })
+})
+
+describe('previousDate', () => {
+  it('月と年の境目でも前日を返す', () => {
+    expect(previousDate('20261013')).toBe('20261012')
+    expect(previousDate('20270101')).toBe('20261231')
+    expect(previousDate('20280301')).toBe('20280229')
   })
 })
 
@@ -108,13 +120,5 @@ describe('formatServiceDateLabel（画面に出す対象日）', () => {
   it('祝日なら祝日と分かるように「・祝」を付ける', () => {
     expect(formatServiceDateLabel('20261012')).toBe('10/12（月・祝）')
     expect(formatServiceDateLabel('20260503')).toBe('5/3（日・祝）')
-  })
-})
-
-describe('msUntilNextJstDate', () => {
-  it('次の JST 0 時までのミリ秒を返す（UTC の日付に関係なく JST で数える）', () => {
-    expect(msUntilNextJstDate(new Date('2026-10-13T23:59:00+09:00'))).toBe(60 * 1000)
-    expect(msUntilNextJstDate(new Date('2026-10-13T14:59:59.500Z'))).toBe(500)
-    expect(msUntilNextJstDate(new Date('2026-10-14T00:00:00+09:00'))).toBe(24 * 60 * 60 * 1000)
   })
 })

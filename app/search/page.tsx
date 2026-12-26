@@ -25,7 +25,7 @@ import { NearbyResultGroup } from '@/components/search/NearbyResultGroup'
 import { Suspense } from 'react'
 import type { NearbyStop } from '@/app/api/routes/nearby/route'
 import { useIsHydrated } from '@/lib/use-is-hydrated'
-import { getJstSecondsOfDay, getServiceDate, isDayType, type DayType } from '@/lib/jst'
+import { formatJstYYYYMMDD, getSecondsSinceJstDate, getServiceDate, isDayType, type DayType } from '@/lib/jst'
 
 interface DirectRouteResult {
   tripId: string
@@ -52,9 +52,21 @@ function timeToSeconds(hhmm: string): number {
   return h * 3600 + m * 60
 }
 
-function calcMinutesUntil(depSec: number): number | null {
-  const diff = Math.floor((depSec - getJstSecondsOfDay()) / 60)
+function calcMinutesUntil(depSec: number, nowSec: number | null): number | null {
+  if (nowSec === null) return null
+  const diff = Math.floor((depSec - nowSec) / 60)
   return diff >= 0 ? diff : null
+}
+
+/** 検索条件の時刻に合う便を、乗る候補の順に返す（到着指定では遅く着く便から） */
+function filterByTime<T extends { departureSeconds: number; arrivalSeconds: number }>(
+  trips: T[],
+  timeSeconds: number,
+  isArriveMode: boolean
+): T[] {
+  return isArriveMode
+    ? trips.filter((r) => r.arrivalSeconds <= timeSeconds).reverse()
+    : trips.filter((r) => r.departureSeconds >= timeSeconds)
 }
 
 function calcRideMinutes(depSec: number, arrSec: number): number {
@@ -63,11 +75,15 @@ function calcRideMinutes(depSec: number, arrSec: number): number {
 
 interface SearchResponse {
   key: string
+  /** API に渡した日付（YYYYMMDD）。便の時刻はこの日の 0 時からの秒数で返る */
+  date: string
   results: DirectRouteResult[]
   nearbyResults: NearbyStop[]
   sotetsuStopsExist: boolean
   /** 有効な GTFS の版が無く、API が検索できなかった事業者の ID */
   missingProviders: string[]
+  /** 時刻表データの有効期間が過ぎていて、API が検索できなかった事業者の ID */
+  expiredProviders: string[]
   error: string | null
 }
 
@@ -83,7 +99,8 @@ function SearchResultContent() {
   // 未知の値は平日として扱う。検索に使う日付とバッジの表示を同じ値で揃える
   const rawDayType = searchParams.get('dayType')
   const dayType: DayType = isDayType(rawDayType) ? rawDayType : 'weekday'
-  const time = searchParams.get('time') ?? ''
+  const rawTime = searchParams.get('time') ?? ''
+  const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(rawTime) ? rawTime : ''
   const timeMode = searchParams.get('timeMode') ?? 'now'
   const area = searchParams.get('area') ?? 'nagoya'
   const areaConfig = getAreaConfig(area)
@@ -101,6 +118,7 @@ function SearchResultContent() {
   const nearbyResults = current?.nearbyResults ?? []
   const sotetsuStopsExist = current?.sotetsuStopsExist ?? false
   const missingProviders = current?.missingProviders ?? []
+  const expiredProviders = current?.expiredProviders ?? []
   const error = current?.error ?? null
 
   // お気に入り済みかどうかも区間のキーと一緒に持つ。区間が変われば保存領域から読み直す。
@@ -116,9 +134,9 @@ function SearchResultContent() {
   useEffect(() => {
     const date = getServiceDate(dayType)
     const controller = new AbortController()
-    const settle = (partial: Partial<Omit<SearchResponse, 'key'>>) => {
+    const settle = (partial: Partial<Omit<SearchResponse, 'key' | 'date'>>) => {
       if (controller.signal.aborted) return
-      setResponse({ key: requestKey, results: [], nearbyResults: [], sotetsuStopsExist: false, missingProviders: [], error: null, ...partial })
+      setResponse({ key: requestKey, date, results: [], nearbyResults: [], sotetsuStopsExist: false, missingProviders: [], expiredProviders: [], error: null, ...partial })
     }
     const onNetworkError = (err: unknown) => {
       if (err instanceof Error && err.name !== 'AbortError') settle({ error: '通信エラーが発生しました' })
@@ -130,8 +148,8 @@ function SearchResultContent() {
         { signal: controller.signal }
       )
         .then((r) => r.json())
-        .then((json: { success: boolean; data?: NearbyStop[]; error?: string; missingProviders?: string[] }) => {
-          if (json.success) settle({ nearbyResults: json.data ?? [], missingProviders: json.missingProviders ?? [] })
+        .then((json: { success: boolean; data?: NearbyStop[]; error?: string; missingProviders?: string[]; expiredProviders?: string[] }) => {
+          if (json.success) settle({ nearbyResults: json.data ?? [], missingProviders: json.missingProviders ?? [], expiredProviders: json.expiredProviders ?? [] })
           else settle({ error: json.error ?? '検索に失敗しました' })
         })
         .catch(onNetworkError)
@@ -141,12 +159,13 @@ function SearchResultContent() {
         { signal: controller.signal }
       )
         .then((r) => r.json())
-        .then((json: { success: boolean; data?: DirectRouteResult[]; error?: string; sotetsuStopsExist?: boolean; missingProviders?: string[] }) => {
+        .then((json: { success: boolean; data?: DirectRouteResult[]; error?: string; sotetsuStopsExist?: boolean; missingProviders?: string[]; expiredProviders?: string[] }) => {
           if (json.success) {
             settle({
               results: json.data ?? [],
               sotetsuStopsExist: json.sotetsuStopsExist ?? false,
               missingProviders: json.missingProviders ?? [],
+              expiredProviders: json.expiredProviders ?? [],
             })
           } else {
             settle({ error: json.error ?? '検索に失敗しました' })
@@ -158,21 +177,27 @@ function SearchResultContent() {
     return () => controller.abort()
   }, [from, to, lat, lon, isNearbyMode, dayType, area, requestKey])
 
-  const date = getServiceDate(dayType)
-  const nowSec = getJstSecondsOfDay()
+  const date = current?.date ?? getServiceDate(dayType)
+  // 今日の便のときだけ「あと何分」を出す
+  const nowSec = date === formatJstYYYYMMDD() ? getSecondsSinceJstDate(date) : null
 
   const timeSeconds = timeToSeconds(time || '00:00')
   const isArriveMode = timeMode === 'arrive'
-  const filtered = isArriveMode
-    ? [...results.filter((r) => r.arrivalSeconds <= timeSeconds)].reverse()
-    : results.filter((r) => r.departureSeconds >= timeSeconds)
-  const lastBus = !isArriveMode && results.length > 0 ? results[results.length - 1] : null
+  const filtered = filterByTime(results, timeSeconds, isArriveMode)
+  const nearbyStops = nearbyResults
+    .map((s) => ({ ...s, trips: filterByTime(s.trips, timeSeconds, isArriveMode) }))
+    .filter((s) => s.trips.length > 0)
+  // 期限切れの事業者は前日の深夜便しか届かず、その日の終バスは分からない
+  const lastResult = results.at(-1)
+  const lastBus = !isArriveMode && lastResult && !expiredProviders.includes(lastResult.providerId) ? lastResult : null
+  const isServiceOver = nowSec !== null && lastBus !== null && lastBus.departureSeconds < nowSec
   const [nextBus, ...restBuses] = filtered
   const otherBuses = restBuses.slice(0, 4)
   // データが無く検索できなかった事業者は「直通バスはありません」の根拠に含めない
   const missingProviderNames = missingProviders.map(providerIdToDisplayName).join('・')
+  const expiredProviderNames = expiredProviders.map(providerIdToDisplayName).join('・')
   const searchedProviderNames = areaConfig.providerIds
-    .filter((id) => !missingProviders.includes(id))
+    .filter((id) => !missingProviders.includes(id) && !expiredProviders.includes(id))
     .map(providerIdToDisplayName)
     .join('・')
 
@@ -242,9 +267,9 @@ function SearchResultContent() {
               radius="md"
               leftSection={<IconClock size={rem(16)} stroke={1.5} />}
               onClick={() => {
-                const firstHeadsign = results[0]?.headsign
-                const params = new URLSearchParams({ stopName: from, provider: firstProviderId })
-                if (firstHeadsign) params.set('headsign', firstHeadsign)
+                const shownBus = nextBus ?? results[0]
+                const params = new URLSearchParams({ stopName: from, provider: shownBus?.providerId ?? firstProviderId })
+                if (shownBus?.headsign) params.set('headsign', shownBus.headsign)
                 router.push(`/timetable?${params}`)
               }}
               style={{ alignSelf: 'flex-start' }}
@@ -285,7 +310,28 @@ function SearchResultContent() {
           </Alert>
         )}
 
+        {!loading && !error && expiredProviders.length > 0 && (
+          <Alert
+            icon={<IconAlertCircle size={rem(16)} />}
+            title="一部の時刻表データの有効期間が過ぎています"
+            color="yellow"
+            radius="md"
+          >
+            {expiredProviderNames}の時刻表データは更新待ちのため、前日から続く深夜便を除き、{expiredProviderNames}の便は表示していません。
+          </Alert>
+        )}
+
         {/* 近くから探す — 結果 */}
+        {!loading && !error && isNearbyMode && nearbyResults.length > 0 && nearbyStops.length === 0 && (
+          <Alert
+            icon={<IconAlertCircle size={rem(16)} />}
+            title="この時間帯に運行するバスはありません"
+            color="orange"
+            radius="md"
+          >
+            近くのバス停から{to}への直通便はありますが、指定の時刻に合う便がありません。ダイヤ区分や時刻を変えてお試しください。
+          </Alert>
+        )}
         {!loading && !error && isNearbyMode && nearbyResults.length === 0 && (
           <Alert
             icon={<IconAlertCircle size={rem(16)} />}
@@ -293,17 +339,17 @@ function SearchResultContent() {
             color="orange"
             radius="md"
           >
-            {missingProviders.length > 0
+            {missingProviders.length + expiredProviders.length > 0
               ? `現在地から500m以内に${to}への直通便がありません（${searchedProviderNames}のデータで検索）。ダイヤ区分や時刻を変えてお試しください。`
               : `現在地から500m以内に${to}への直通便がありません。ダイヤ区分や時刻を変えてお試しください。`}
           </Alert>
         )}
-        {!loading && !error && isNearbyMode && nearbyResults.length > 0 && (
+        {!loading && !error && isNearbyMode && nearbyStops.length > 0 && (
           <Stack gap="lg">
             <Text size="sm" c="dimmed">
               近くのバス停から {to} への直通便
             </Text>
-            {nearbyResults.map((s) => (
+            {nearbyStops.map((s) => (
               <NearbyResultGroup
                 key={s.stopName}
                 stopName={s.stopName}
@@ -365,18 +411,20 @@ function SearchResultContent() {
           <Alert
             icon={<IconAlertCircle size={rem(16)} />}
             title={
-              !isArriveMode && lastBus
+              isServiceOver
                 ? '本日の運行は終了しました'
                 : 'この時間帯に運行するバスはありません'
             }
-            color={!isArriveMode && lastBus ? 'gray' : 'orange'}
+            color={isServiceOver ? 'gray' : 'orange'}
             radius="md"
           >
             {isArriveMode
               ? '指定時刻までに到着できるバスはありません。ダイヤ区分や時刻を変えてお試しください。'
-              : lastBus
-                ? `この路線の最終便（${lastBus.departureTime} 発）はすでに終了しています。`
-                : 'この時間帯に運行するバスはありません。ダイヤ区分や時刻を変えてお試しください。'}
+              : isServiceOver
+                ? `この路線の最終便（${lastBus!.departureTime} 発）はすでに終了しています。`
+                : lastBus
+                  ? `指定の時刻より後の便はありません。この路線の最終便は ${lastBus.departureTime} 発です。`
+                  : '指定の時刻に合う便が見つかりませんでした。'}
           </Alert>
         )}
 
@@ -391,13 +439,14 @@ function SearchResultContent() {
               headsign={nextBus.headsign ?? ''}
               departureTime={nextBus.departureTime}
               arrivalTime={nextBus.arrivalTime}
-              minutesUntil={timeMode === 'now' ? calcMinutesUntil(nextBus.departureSeconds) : null}
+              minutesUntil={timeMode === 'now' ? calcMinutesUntil(nextBus.departureSeconds, nowSec) : null}
               rideMinutes={calcRideMinutes(nextBus.departureSeconds, nextBus.arrivalSeconds)}
               isNext
               tripId={nextBus.tripId}
               fromStopName={from}
               toStopName={to}
               date={date}
+              departureSeconds={nextBus.departureSeconds}
               provider={nextBus.providerId}
               providerDisplayName={nextBus.providerDisplayName}
             />
@@ -413,17 +462,18 @@ function SearchResultContent() {
             <Stack gap="xs">
               {otherBuses.map((bus) => (
                 <SearchResultCard
-                  key={bus.tripId}
+                  key={`${bus.tripId}-${bus.departureSeconds}`}
                   routeShortName={bus.routeId}
                   headsign={bus.headsign ?? ''}
                   departureTime={bus.departureTime}
                   arrivalTime={bus.arrivalTime}
-                  minutesUntil={timeMode === 'now' ? calcMinutesUntil(bus.departureSeconds) : null}
+                  minutesUntil={timeMode === 'now' ? calcMinutesUntil(bus.departureSeconds, nowSec) : null}
                   rideMinutes={calcRideMinutes(bus.departureSeconds, bus.arrivalSeconds)}
                   tripId={bus.tripId}
                   fromStopName={from}
                   toStopName={to}
                   date={date}
+                  departureSeconds={bus.departureSeconds}
                   provider={bus.providerId}
                   providerDisplayName={bus.providerDisplayName}
                 />
@@ -448,6 +498,7 @@ function SearchResultContent() {
               fromStopName={from}
               toStopName={to}
               date={date}
+              departureSeconds={lastBus.departureSeconds}
               provider={lastBus.providerId}
               providerDisplayName={lastBus.providerDisplayName}
             />

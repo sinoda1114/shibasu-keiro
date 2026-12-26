@@ -32,23 +32,13 @@ import { AreaSelector } from '@/components/search/AreaSelector'
 import { DEFAULT_AREA_ID } from '@/lib/providers/providers'
 import { getJstDayType, getJstTime, isDayType, type DayType } from '@/lib/jst'
 import { isTimeMode, type TimeMode } from '@/lib/time-mode'
+import { useStopSuggestions } from '@/lib/use-stop-suggestions'
 
 type SearchMode = 'stop' | 'nearby'
 
 function getNowTime(): string {
   const { hour, minute } = getJstTime()
   return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
-}
-
-async function fetchStopSuggestions(query: string, area: string): Promise<string[]> {
-  if (query.length === 0) return []
-  const res = await fetch(
-    `/api/stops/search?q=${encodeURIComponent(query)}&area=${encodeURIComponent(area)}`
-  )
-  if (!res.ok) return []
-  const json = await res.json()
-  if (!json.success) return []
-  return (json.data as { stopName: string }[]).map((s) => s.stopName)
 }
 
 const ITEM_H = 44
@@ -270,10 +260,6 @@ function SearchPageContent() {
   const [gpsLoading, setGpsLoading] = useState(false)
   const [fromStop, setFromStop] = useState(() => searchParams.get('from') ?? '')
   const [toStop, setToStop] = useState(() => searchParams.get('to') ?? '')
-  const [fromData, setFromData] = useState<string[]>([])
-  const [toData, setToData] = useState<string[]>([])
-  const [fromLoading, setFromLoading] = useState(false)
-  const [toLoading, setToLoading] = useState(false)
   const [dayType, setDayType] = useState<DayType>(() => {
     const fromUrl = searchParams.get('dayType')
     return isDayType(fromUrl) ? fromUrl : getJstDayType()
@@ -299,8 +285,8 @@ function SearchPageContent() {
     router.replace(`/?${params.toString()}`)
   }
 
-  const fromDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const toDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const fromSuggestions = useStopSuggestions(area)
+  const toSuggestions = useStopSuggestions(area)
 
   const getQuickAccessStops = (): string[] => {
     const areaFavNames = getStopFavorites()
@@ -321,40 +307,22 @@ function SearchPageContent() {
 
   const handleFromChange = (value: string) => {
     setFromStop(value)
-    if (fromDebounceRef.current) clearTimeout(fromDebounceRef.current)
-    if (value.length === 0) {
-      setFromData(getQuickAccessStops())
-      return
-    }
-    setFromLoading(true)
-    fromDebounceRef.current = setTimeout(async () => {
-      const suggestions = await fetchStopSuggestions(value, area)
-      setFromData(suggestions)
-      setFromLoading(false)
-    }, 300)
+    if (value.length === 0) fromSuggestions.show(getQuickAccessStops())
+    else fromSuggestions.search(value)
   }
 
   const handleToChange = (value: string) => {
     setToStop(value)
-    if (toDebounceRef.current) clearTimeout(toDebounceRef.current)
-    if (value.length === 0) {
-      setToData(getQuickAccessStops())
-      return
-    }
-    setToLoading(true)
-    toDebounceRef.current = setTimeout(async () => {
-      const suggestions = await fetchStopSuggestions(value, area)
-      setToData(suggestions)
-      setToLoading(false)
-    }, 300)
+    if (value.length === 0) toSuggestions.show(getQuickAccessStops())
+    else toSuggestions.search(value)
   }
 
   const handleFromFocus = () => {
-    if (fromStop.length === 0) setFromData(getQuickAccessStops())
+    if (fromStop.length === 0) fromSuggestions.show(getQuickAccessStops())
   }
 
   const handleToFocus = () => {
-    if (toStop.length === 0) setToData(getQuickAccessStops())
+    if (toStop.length === 0) toSuggestions.show(getQuickAccessStops())
   }
 
   const handleStarToggle = (stopName: string) => {
@@ -392,8 +360,8 @@ function SearchPageContent() {
   const handleSwap = () => {
     setFromStop(toStop)
     setToStop(fromStop)
-    setFromData(toData)
-    setToData(fromData)
+    fromSuggestions.show(toSuggestions.data)
+    toSuggestions.show(fromSuggestions.data)
   }
 
   const handleSearch = () => {
@@ -423,6 +391,15 @@ function SearchPageContent() {
 
   const handleNearbySearch = () => {
     if (!toStop) return
+    const onLocationError = () => {
+      setGpsLoading(false)
+      alert('現在地を取得できませんでした。位置情報の許可を確認してください。')
+    }
+    // HTTPS でない環境などでは geolocation 自体が無い
+    if (!navigator.geolocation) {
+      onLocationError()
+      return
+    }
     setGpsLoading(true)
     navigator.geolocation.getCurrentPosition(
       (pos) => {
@@ -438,10 +415,7 @@ function SearchPageContent() {
         })
         router.push(`/search?${params.toString()}`)
       },
-      () => {
-        setGpsLoading(false)
-        alert('現在地を取得できませんでした。位置情報の許可を確認してください。')
-      },
+      onLocationError,
       { timeout: 10000, maximumAge: 30000 }
     )
   }
@@ -490,7 +464,7 @@ function SearchPageContent() {
                       placeholder="例: 栄"
                       name="from"
                       autoComplete="off"
-                      data={fromData}
+                      data={fromSuggestions.data}
                       value={fromStop}
                       onChange={handleFromChange}
                       onFocus={handleFromFocus}
@@ -500,14 +474,14 @@ function SearchPageContent() {
                       comboboxProps={{ shadow: 'md' }}
                       renderOption={renderStopOption}
                       rightSection={
-                        fromLoading ? (
+                        fromSuggestions.loading ? (
                           <Loader size="xs" />
                         ) : fromStop ? (
                           <ActionIcon
                             variant="transparent"
                             color="gray"
                             size="sm"
-                            onClick={() => { setFromStop(''); setFromData(getQuickAccessStops()) }}
+                            onClick={() => handleFromChange('')}
                             aria-label="クリア"
                           >
                             <IconX size={14} />
@@ -543,7 +517,7 @@ function SearchPageContent() {
                   placeholder={searchMode === 'nearby' ? '例: 横浜駅' : '例: 金山'}
                   name="to"
                   autoComplete="off"
-                  data={toData}
+                  data={toSuggestions.data}
                   value={toStop}
                   onChange={handleToChange}
                   onFocus={handleToFocus}
@@ -553,14 +527,14 @@ function SearchPageContent() {
                   comboboxProps={{ shadow: 'md' }}
                   renderOption={renderStopOption}
                   rightSection={
-                    toLoading ? (
+                    toSuggestions.loading ? (
                       <Loader size="xs" />
                     ) : toStop ? (
                       <ActionIcon
                         variant="transparent"
                         color="gray"
                         size="sm"
-                        onClick={() => { setToStop(''); setToData(getQuickAccessStops()) }}
+                        onClick={() => handleToChange('')}
                         aria-label="クリア"
                       >
                         <IconX size={14} />

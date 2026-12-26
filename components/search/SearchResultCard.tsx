@@ -19,6 +19,7 @@ export interface SearchResultCardProps {
   fromStopName?: string
   toStopName?: string
   date?: string
+  departureSeconds?: number
   provider?: string
   providerDisplayName?: string
 }
@@ -63,11 +64,12 @@ export function SearchResultCard({
   fromStopName,
   toStopName,
   date,
+  departureSeconds,
   provider = '',
   providerDisplayName,
 }: SearchResultCardProps) {
   const [expanded, setExpanded] = useState(false)
-  const canExpand = !!(tripId && fromStopName && toStopName && date)
+  const canExpand = !!(tripId && fromStopName && toStopName && date && departureSeconds !== undefined)
   if (isNext) {
     const color = routeColor(routeShortName)
     return (
@@ -88,7 +90,7 @@ export function SearchResultCard({
                 {routeShortName}
               </Text>
               <Text size="sm" c="dimmed" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {headsign} 行き
+                {headsign && `${headsign} 行き`}
               </Text>
               {providerDisplayName && (
                 <Badge size="xs" variant="light" color="blue" radius="sm" style={{ flexShrink: 0 }}>
@@ -159,6 +161,7 @@ export function SearchResultCard({
                   fromStopName={fromStopName!}
                   toStopName={toStopName!}
                   date={date!}
+                  departureSeconds={departureSeconds!}
                   provider={provider}
                 />
               )}
@@ -187,7 +190,7 @@ export function SearchResultCard({
               {routeShortName}
             </Text>
             <Text size="sm" c="dimmed" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {headsign} 行き
+              {headsign && `${headsign} 行き`}
             </Text>
             {providerDisplayName && (
               <Badge size="xs" variant="light" color="blue" radius="sm" style={{ flexShrink: 0 }}>
@@ -223,7 +226,7 @@ export function SearchResultCard({
               {routeShortName}
             </Text>
             <Text size="sm" c="dimmed" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {headsign} 行き
+              {headsign && `${headsign} 行き`}
             </Text>
             {providerDisplayName && (
               <Badge size="xs" variant="light" color="blue" radius="sm" style={{ flexShrink: 0 }}>
@@ -287,6 +290,7 @@ export function SearchResultCard({
                 fromStopName={fromStopName!}
                 toStopName={toStopName!}
                 date={date!}
+                departureSeconds={departureSeconds!}
                 provider={provider}
               />
             )}

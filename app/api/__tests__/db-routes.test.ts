@@ -15,8 +15,7 @@ import { GET as timetable } from '@/app/api/timetable/route'
 
 // API ルートを実際の SQLite（マイグレーション適用済み）に対してモックなしで叩く。
 // 対象は /api/stops/search・/api/routes/direct・/api/timetable。E2E は API を page.route でモックしているため、
-// これらのクエリはここで守る。nearby は有効な版が無いときの扱いだけ routes-no-data.test.ts で検証し、
-// trip-stops は未検証のまま。
+// これらのクエリはここで守る。深夜便・循環路線・終点・期限切れは service-day.test.ts で検証する。
 
 const THURSDAY = '20260924'
 const FRIDAY_SUSPENDED = '20260925'
@@ -57,6 +56,8 @@ async function seed() {
     { id: 'cd2', providerId: 'yokohama_city_bus', gtfsVersionId: 'yc-active', serviceId: 'WD', date: SATURDAY_EXTRA, exceptionType: 1 },
     // 本番の GTFS と同じく、平日の祝日は平日ダイヤを外して休日ダイヤを足す例外で表す
     { id: 'cd3', providerId: 'yokohama_city_bus', gtfsVersionId: 'yc-active', serviceId: 'WD', date: MONDAY_HOLIDAY, exceptionType: 2 },
+    // 例外の収録範囲は 11/3 より後まである
+    { id: 'cd5', providerId: 'yokohama_city_bus', gtfsVersionId: 'yc-active', serviceId: 'WD', date: '20261231', exceptionType: 2 },
     { id: 'cd4', providerId: 'yokohama_city_bus', gtfsVersionId: 'yc-active', serviceId: 'YHOL', date: MONDAY_HOLIDAY, exceptionType: 1 },
   ])
   await db.insert(busStops).values([
@@ -265,20 +266,6 @@ describe('/api/timetable（実 DB）', () => {
     const res = await getResponse(timetable, '/api/timetable?stopName=横浜駅前&provider=yokohama_city_bus')
     expect(res.status).toBe(200)
     expect(res.headers.get('Cache-Control')).toBe('no-store')
-  })
-
-  it('date が無く dayType だけの要求（更新前の画面）は、その区分の代表日で引く', async () => {
-    // 木曜（10/1）に「休日」を選んだ更新前の画面は、日曜（10/4）の休日ダイヤ（10:00）を見たい
-    fixClock('2026-10-01T03:00:00Z')
-    const res = await getResponse(timetable, '/api/timetable?stopName=横浜駅前&provider=yokohama_city_bus&dayType=holiday')
-    expect(res.status).toBe(200)
-    expect(res.headers.get('Cache-Control')).toBe('no-store')
-    expect(entriesOf(await res.json())).toEqual([{ hour: 10, minutes: [0] }])
-  })
-
-  it('date が無く dayType が未知の値なら 400（黙って今日の時刻表を返さない）', async () => {
-    const { status } = await getJson(timetable, '/api/timetable?stopName=横浜駅前&provider=yokohama_city_bus&dayType=bogus')
-    expect(status).toBe(400)
   })
 
   it('date を指定した応答はキャッシュさせる（運行が無い日の空の応答も）', async () => {

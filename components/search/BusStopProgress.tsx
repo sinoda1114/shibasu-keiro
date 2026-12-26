@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { Text, Loader, Center, rem } from '@mantine/core'
 import type { TripStop } from '@/app/api/routes/trip-stops/route'
-import { getJstSecondsOfDay } from '@/lib/jst'
+import { getSecondsSinceJstDate } from '@/lib/jst'
 
 function getCurrentStopIndex(stops: TripStop[], nowSec: number): number {
   let idx = -1
@@ -13,6 +13,8 @@ function getCurrentStopIndex(stops: TripStop[], nowSec: number): number {
   }
   return idx
 }
+
+const SOON_MINUTES = 10
 
 type BusStatus = 'before' | 'active' | 'after'
 
@@ -29,33 +31,37 @@ interface Props {
   tripId: string
   fromStopName: string
   toStopName: string
+  /** 検索した日（YYYYMMDD）。便の時刻はこの日の 0 時からの秒数で表す */
   date: string
+  departureSeconds: number
   provider: string
 }
 
-export function BusStopProgress({ tripId, fromStopName, toStopName, date, provider }: Props) {
+export function BusStopProgress({ tripId, fromStopName, toStopName, date, departureSeconds, provider }: Props) {
   const [stopsData, setStopsData] = useState<{ key: string; stops: TripStop[] } | null>(null)
-  const [nowSec, setNowSec] = useState(getJstSecondsOfDay)
+  const [now, setNow] = useState(() => new Date())
+  const nowSec = getSecondsSinceJstDate(date, now)
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
-  const currentKey = `${tripId}|${fromStopName}|${toStopName}|${date}|${provider}`
+  const currentKey = `${tripId}|${fromStopName}|${toStopName}|${date}|${departureSeconds}|${provider}`
   const loading = stopsData === null || stopsData.key !== currentKey
   const stops = loading ? [] : stopsData.stops
 
   useEffect(() => {
-    const key = `${tripId}|${fromStopName}|${toStopName}|${date}|${provider}`
+    const key = `${tripId}|${fromStopName}|${toStopName}|${date}|${departureSeconds}|${provider}`
+    // API は date を使わないが、CDN が改正前のダイヤの応答を別の日の検索に返さないよう URL に入れる
     fetch(
-      `/api/routes/trip-stops?tripId=${encodeURIComponent(tripId)}&from=${encodeURIComponent(fromStopName)}&to=${encodeURIComponent(toStopName)}&date=${date}&provider=${encodeURIComponent(provider)}`
+      `/api/routes/trip-stops?tripId=${encodeURIComponent(tripId)}&from=${encodeURIComponent(fromStopName)}&to=${encodeURIComponent(toStopName)}&date=${date}&dep=${departureSeconds}&provider=${encodeURIComponent(provider)}`
     )
       .then((r) => r.json())
       .then((json: { success: boolean; data?: TripStop[] }) => {
         setStopsData({ key, stops: json.success ? (json.data ?? []) : [] })
       })
       .catch(() => setStopsData({ key, stops: [] }))
-  }, [tripId, fromStopName, toStopName, date, provider])
+  }, [tripId, fromStopName, toStopName, date, departureSeconds, provider])
 
   useEffect(() => {
-    timerRef.current = setInterval(() => setNowSec(getJstSecondsOfDay()), 30_000)
+    timerRef.current = setInterval(() => setNow(new Date()), 30_000)
     return () => {
       if (timerRef.current) clearInterval(timerRef.current)
     }
@@ -74,6 +80,7 @@ export function BusStopProgress({ tripId, fromStopName, toStopName, date, provid
   }
 
   const status = getBusStatus(stops, nowSec)
+  const minutesToDeparture = (departureSeconds - nowSec) / 60
   const currentIdx = status === 'active' ? getCurrentStopIndex(stops, nowSec) : -1
 
   return (
@@ -90,7 +97,7 @@ export function BusStopProgress({ tripId, fromStopName, toStopName, date, provid
 
       {status === 'before' && (
         <Text size="xs" c="blue.6" fw={600} ta="center" mb={rem(6)}>
-          まもなく出発
+          {minutesToDeparture <= SOON_MINUTES ? 'まもなく出発' : '出発前'}
         </Text>
       )}
       {status === 'after' && (
