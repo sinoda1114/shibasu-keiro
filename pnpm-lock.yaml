@@ -25,8 +25,8 @@ importers:
         specifier: 7.17.8
         version: 7.17.8(@mantine/core@7.17.8(@mantine/hooks@7.17.8(react@19.3.1))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@mantine/hooks@7.17.8(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@tabler/icons-react':
-        specifier: ^3.50.0
-        version: 3.59.0(react@19.3.1)
+        specifier: ^3.62.0
+        version: 3.62.0(react@19.3.1)
       csv-parse:
         specifier: 7.0.3
         version: 7.0.3
@@ -1178,13 +1178,13 @@ packages:
   '@swc/helpers@0.5.24':
     resolution: {integrity: sha512-6tcXo4kA8HgGO7AVmawB57RYi/piBPYVHVcO6dXjX+SZw8GoHmi262sp4v2Ha2kNP9Cx84qei27yT+fjS1lxgg==}
 
-  '@tabler/icons-react@3.59.0':
-    resolution: {integrity: sha512-k/S/Zg63ev0F4OjJba7GmwYizExSORBFmE/iMf5ZJeQa8EycCoMOBWNBL8uxVDqBm2jOTY4qniOoRswVN+Cllw==}
+  '@tabler/icons-react@3.62.0':
+    resolution: {integrity: sha512-dUnf3UBlla14pFLC6m+Z7ar3ybIRV0bS3XQVmtTORXX63vR5LF2Dy4146ONomirARg+A9ejUUwotosfs/kCczg==}
     peerDependencies:
       react: '>= 16'
 
-  '@tabler/icons@3.59.0':
-    resolution: {integrity: sha512-NKtHK6GgS2Q6ZwG7PuWyW4omrB57EgxfU202OM6SH6HYff176egrf9k990Q9Ccz7FODPfEMMaA+iPqN6jNiM+w==}
+  '@tabler/icons@3.62.0':
+    resolution: {integrity: sha512-GAnd989Zdn/Vsdddi2qTyMYrAjCcdkU2+Wmct2YCU4VOJEbYO0f4jbK2GnuQLsCFCezcTV/IHe3o8WteVNgSSg==}
 
   '@testing-library/dom@10.4.1':
     resolution: {integrity: sha512-o4PXJQidqJl82ckFaXUeoAW+XysPLauYI43Abki5hABd853iMhitooc6znOnczgbTYmEP6U6/y1ZyKAIsvMKGg==}
@@ -4078,12 +4078,12 @@ snapshots:
 
   '@swc/helpers@0.5.24': {}
 
-  '@tabler/icons-react@3.59.0(react@19.3.1)':
+  '@tabler/icons-react@3.62.0(react@19.3.1)':
     dependencies:
-      '@tabler/icons': 3.59.0
+      '@tabler/icons': 3.62.0
       react: 19.3.1
 
-  '@tabler/icons@3.59.0': {}
+  '@tabler/icons@3.62.0': {}
 
   '@testing-library/dom@10.4.1':
     dependencies:
