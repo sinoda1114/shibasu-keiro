@@ -27,7 +27,7 @@
     "@mantine/core": "7.17.8",
     "@mantine/hooks": "7.17.8",
     "@mantine/notifications": "7.17.8",
-    "@tabler/icons-react": "^3.50.0",
+    "@tabler/icons-react": "^3.62.0",
     "csv-parse": "7.0.3",
     "drizzle-orm": "0.45.4",
     "next": "16.5.3",
